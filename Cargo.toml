@@ -1,0 +1,28 @@
+[workspace]
+members = ["crates/*", "tools/comment_lint"]
+resolver = "3"
+
+[workspace.lints.rust]
+unused = "deny"
+
+[workspace.lints.clippy]
+mod_module_files = "forbid"
+needless_return = "deny"
+needless_lifetimes = "deny"
+needless_pass_by_value = "deny"
+needless_borrow = "deny"
+needless_range_loop = "deny"
+collapsible_if = "deny"
+collapsible_else_if = "deny"
+match_like_matches_macro = "deny"
+uninlined_format_args = "deny"
+to_string_in_format_args = "deny"
+ptr_arg = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+allow_attributes_without_reason = "deny"
+manual_let_else = "deny"
+redundant_clone = "deny"
+unnecessary_to_owned = "deny"
+type_complexity = "deny"
+wildcard_imports = "deny"

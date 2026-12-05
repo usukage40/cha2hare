@@ -1,0 +1,16 @@
+[package]
+name = "comment-lint"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "校验文档注释只写在导出符号上"
+
+[dependencies]
+ra_ap_syntax = "0.0.229"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3.4.2", features = ["json"] }
+
+[lints]
+workspace = true

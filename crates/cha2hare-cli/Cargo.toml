@@ -1,0 +1,19 @@
+[package]
+name = "cha2hare-cli"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "cha2hare 命令行入口"
+
+[[bin]]
+name = "cha2hare"
+path = "src/main.rs"
+
+[dependencies]
+cha2hare-core = { path = "../cha2hare-core" }
+cha2hare-render = { path = "../cha2hare-render" }
+cha2hare-toolchain = { path = "../cha2hare-toolchain", features = ["install"] }
+clap = { version = "4", features = ["derive"] }
+
+[lints]
+workspace = true

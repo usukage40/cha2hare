@@ -1,0 +1,7 @@
+{
+  "items": [
+    { "key": "笑", "icon": "smile.png" },
+    { "key": "哭", "icon": "cry.png" },
+    { "key": "", "icon": "ignored.png" }
+  ]
+}

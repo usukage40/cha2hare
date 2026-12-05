@@ -1,0 +1,18 @@
+[package]
+name = "cha2hare-gui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "cha2hare 图形界面，基于 GPUI 构建"
+
+[[bin]]
+name = "cha2hare-gui"
+path = "src/main.rs"
+
+# why: 发布版 gpui-ce 0.3.0 的 macOS 后端在启动回调里打开窗口会死锁，固定到已修复的commit。
+[dependencies]
+gpui = { package = "gpui-ce", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
+gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
+
+[lints]
+workspace = true

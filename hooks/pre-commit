@@ -1,0 +1,25 @@
+#!/bin/sh
+# 提交前的强制检查：注释规范、格式、clippy、测试。
+#
+# 安装一次即可生效：
+#     git config core.hooksPath hooks
+#
+# 跳过检查（不推荐）：git commit --no-verify
+
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+echo "==> 注释规范"
+cargo run --quiet -p comment-lint -- .
+
+echo "==> cargo fmt"
+cargo fmt --all --check
+
+echo "==> cargo clippy"
+cargo clippy --workspace --all-targets -- -D warnings
+
+echo "==> cargo test"
+cargo test --workspace
+
+echo "==> 全部通过"
