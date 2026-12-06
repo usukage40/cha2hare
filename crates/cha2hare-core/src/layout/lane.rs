@@ -38,17 +38,11 @@ mod tests {
     use super::LaneTracker;
 
     #[test]
-    fn takes_lowest_free_lane() {
+    fn takes_lowest_free_lane_until_all_busy() {
         let mut tracker = LaneTracker::new(3);
         assert_eq!(tracker.acquire(0.0), Some(0));
         assert_eq!(tracker.acquire(0.0), Some(1));
         assert_eq!(tracker.acquire(0.0), Some(2));
-    }
-
-    #[test]
-    fn returns_none_when_all_busy() {
-        let mut tracker = LaneTracker::new(1);
-        assert_eq!(tracker.acquire(0.0), Some(0));
         assert_eq!(tracker.acquire(0.0), None);
     }
 

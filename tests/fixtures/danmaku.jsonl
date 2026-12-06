@@ -1,5 +1,6 @@
-{"message_zh": "第一条[笑]弹幕", "offset_ms": 0, "author": "a"}
-{"message": "第二条", "offset_ms": 800}
-{"text_zh": "第三条带表情[哭]", "offset_ms": 1600}
-{"message_ja": "四", "offset_ms": 2400}
-{"message": "  ", "offset_ms": 3000}
+{"id":"m1","at_ms":0,"runs":[{"t":"text","v":"第一条","bold":true},{"t":"emoji","id":"smile","url":"https://example.invalid/smile.png"},{"t":"text","v":"弹幕"}],"author":"a"}
+{"id":"m2","at_ms":800,"runs":[{"t":"text","v":"第二条"}]}
+{"id":"m3","at_ms":1600,"runs":[{"t":"text","v":"第三条带表情","italics":true},{"t":"emoji","id":"cry"}],"author":"c"}
+{"id":"m4","at_ms":2400,"runs":[{"t":"text","v":"四"}]}
+{"id":"m5","at_ms":3000,"runs":[{"t":"text","v":"  "}]}
+{"id":"m6","at_ms":3200,"runs":[{"t":"emoji","id":"sparkles","url":"https://example.invalid/sparkles.png"}]}
