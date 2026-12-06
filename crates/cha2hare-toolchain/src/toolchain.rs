@@ -16,6 +16,8 @@ pub enum InstallPolicy {
 #[derive(Debug, Clone)]
 pub struct Spec {
     pub overrides: BTreeMap<Tool, PathBuf>,
+    /// why: 由别处推导出的路径要单独记，自检表才不会把用户没指定过的工具标成指定。
+    pub derived: BTreeMap<Tool, PathBuf>,
     pub policy: InstallPolicy,
     pub root: Option<PathBuf>,
     pub search_path: Option<std::ffi::OsString>,
@@ -25,6 +27,7 @@ impl Default for Spec {
     fn default() -> Self {
         Self {
             overrides: BTreeMap::new(),
+            derived: BTreeMap::new(),
             policy: InstallPolicy::Never,
             root: Target::tools_root(None),
             search_path: None,
@@ -35,6 +38,11 @@ impl Default for Spec {
 impl Spec {
     pub fn with_override(mut self, tool: Tool, path: impl Into<PathBuf>) -> Self {
         self.overrides.insert(tool, path.into());
+        self
+    }
+
+    pub fn with_derived(mut self, tool: Tool, path: impl Into<PathBuf>) -> Self {
+        self.derived.insert(tool, path.into());
         self
     }
 
@@ -98,8 +106,13 @@ impl Toolchain {
         let locator = Locator::from_spec(spec);
         let mut tools = BTreeMap::new();
         for tool in Tool::ALL {
-            let explicit = spec.overrides.get(&tool).map(PathBuf::as_path);
-            match locator.resolve(tool, explicit) {
+            let pinned = spec
+                .overrides
+                .get(&tool)
+                .map(|path| (path, Origin::Explicit))
+                .or_else(|| spec.derived.get(&tool).map(|path| (path, Origin::Derived)))
+                .map(|(path, origin)| (path.as_path(), origin));
+            match locator.resolve(tool, pinned) {
                 Ok((path, origin)) => {
                     tools.insert(tool, ToolPath::new(path, origin));
                 }
@@ -167,6 +180,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cha2hare-chain-{}", std::process::id()));
         let spec = Spec {
             overrides: BTreeMap::new(),
+            derived: BTreeMap::new(),
             policy: InstallPolicy::Never,
             root: Some(dir),
             search_path: Some(std::ffi::OsString::new()),

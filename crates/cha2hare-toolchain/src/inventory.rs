@@ -25,6 +25,7 @@ impl Status {
     pub fn origin_label(&self) -> &'static str {
         match self.origin {
             Some(Origin::Explicit) => "指定",
+            Some(Origin::Derived) => "推导",
             Some(Origin::Managed) => "托管",
             Some(Origin::SearchPath) => "PATH",
             None => "-",
@@ -104,13 +105,6 @@ pub fn inspect(chain: &Toolchain, requirement: &Requirement) -> Result<Vec<Statu
     Ok(statuses)
 }
 
-impl Requirement {
-    /// why: 只有烧录字幕时才需要libass，平时把它算进必填项会让正常用户看到假警告。
-    pub fn for_subtitles() -> Self {
-        Self::default().libass()
-    }
-}
-
 // why: 动态库缺失这类错误自带多行dyld信息，自检表里只留首行，完整内容留给渲染时的报错。
 fn one_line(text: &str) -> String {
     let first = text
@@ -150,7 +144,7 @@ mod tests {
             .with_root(Some(dir))
             .with_search_path(Some(std::ffi::OsString::new()));
         let chain = Toolchain::resolve(&spec).unwrap();
-        let statuses = inspect(&chain, &Requirement::for_subtitles()).unwrap();
+        let statuses = inspect(&chain, &Requirement::default().libass()).unwrap();
         assert_eq!(statuses.len(), Tool::ALL.len());
         assert!(statuses.iter().all(|status| !status.ok()));
         assert!(statuses.iter().all(|status| status.note.is_some()));

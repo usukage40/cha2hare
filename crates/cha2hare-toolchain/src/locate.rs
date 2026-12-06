@@ -17,6 +17,7 @@ pub struct Locator {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Explicit,
+    Derived,
     Managed,
     SearchPath,
 }
@@ -80,16 +81,20 @@ impl Locator {
     }
 
     /// why: 显式路径可以是文件名，交给PATH展开；带分隔符则按原样，避免把相对路径找成系统同名词。
-    pub fn resolve(&self, tool: Tool, explicit: Option<&Path>) -> Result<(PathBuf, Origin)> {
-        if let Some(path) = explicit {
+    pub fn resolve(
+        &self,
+        tool: Tool,
+        pinned: Option<(&Path, Origin)>,
+    ) -> Result<(PathBuf, Origin)> {
+        if let Some((path, origin)) = pinned {
             if path.components().count() > 1 {
-                return Ok((path.to_path_buf(), Origin::Explicit));
+                return Ok((path.to_path_buf(), origin));
             }
             let name = tool.executable(self.windows);
             return std::env::split_paths(self.path.as_deref().unwrap_or_default())
                 .map(|dir| dir.join(&name))
                 .find(|candidate| executable(candidate, self.windows))
-                .map(|path| (path, Origin::Explicit))
+                .map(|path| (path, origin))
                 .ok_or_else(|| Error::not_found(path.display().to_string()));
         }
         self.find(tool)
