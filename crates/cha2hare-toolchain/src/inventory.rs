@@ -65,44 +65,52 @@ impl Status {
 
 /// why: 探测要跑子进程，缺工具与版本读取失败都不算自检失败，而是记在`note`里让人看见。
 pub fn inspect(chain: &Toolchain, requirement: &Requirement) -> Result<Vec<Status>> {
-    let mut statuses = Vec::with_capacity(Tool::ALL.len());
-    for tool in Tool::ALL {
-        let Some(found) = chain.get(tool) else {
-            statuses.push(Status {
-                tool,
-                found: false,
-                path: None,
-                origin: None,
-                version: None,
-                libass: None,
-                note: Some(String::from("请指定路径或用 --install-tools 安装")),
-            });
-            continue;
-        };
-        let mut status = Status {
+    Ok(Tool::ALL
+        .into_iter()
+        .map(|tool| inspect_tool(chain, requirement, tool))
+        .collect())
+}
+
+/// why: 启动界面的红绿灯要每个工具单独落地，探测完一个就回报一个，不必等四个工具全跑完。
+pub fn inspect_tool(chain: &Toolchain, requirement: &Requirement, tool: Tool) -> Status {
+    let Some(found) = chain.get(tool) else {
+        return Status {
             tool,
-            found: true,
-            path: Some(found.path().to_path_buf()),
-            origin: Some(found.origin()),
+            found: false,
+            path: None,
+            origin: None,
             version: None,
             libass: None,
-            note: None,
+            note: Some(String::from("请指定路径或用 --install-tools 安装")),
         };
-        match Capability::inspect(found.path(), tool) {
-            Ok(capability) => {
-                status.version = Some(capability.version.to_string());
-                if tool == Tool::Ffmpeg {
-                    status.libass = Some(capability.libass);
-                }
-                if let Err(err) = capability.enforce(requirement, tool) {
-                    status.note = Some(one_line(&err.to_string()));
-                }
+    };
+    let mut status = Status {
+        tool,
+        found: true,
+        path: Some(found.path().to_path_buf()),
+        origin: Some(found.origin()),
+        version: None,
+        libass: None,
+        note: None,
+    };
+    match Capability::inspect(found.path(), tool) {
+        Ok(capability) => {
+            status.version = Some(capability.version.to_string());
+            if tool == Tool::Ffmpeg {
+                status.libass = Some(capability.libass);
             }
-            Err(err) => status.note = Some(one_line(&err.to_string())),
+            if let Err(err) = capability.enforce(requirement, tool) {
+                status.note = Some(one_line(&err.to_string()));
+            }
         }
-        statuses.push(status);
+        Err(err) => status.note = Some(one_line(&err.to_string())),
     }
-    Ok(statuses)
+    status
+}
+
+/// why: 找得到且没有被能力或版本拦下才算通过，CLI与GUI共用同一条判据。
+pub fn healthy(status: &Status) -> bool {
+    status.found && status.note.is_none()
 }
 
 // why: 动态库缺失这类错误自带多行dyld信息，自检表里只留首行，完整内容留给渲染时的报错。
