@@ -1,0 +1,184 @@
+//! why: 比例常量与像素换算都属于后端，core只收换算后的几何量，界面不直接接触像素计算。
+use crate::error::{Error, Result};
+use cha2hare_core::Metrics;
+
+pub const FONT_SIZE_RATIO: f64 = 48.0 / 1080.0;
+pub const LANE_HEIGHT_RATIO: f64 = 68.0 / 48.0;
+pub const SPEED_RATIO: f64 = 260.0 / 1080.0;
+pub const TOP_RATIO: f64 = 8.0 / 1080.0;
+pub const GAP_RATIO: f64 = 80.0 / 1080.0;
+pub const AREA_RATIO: f64 = 0.65;
+pub const ICON_RATIO: f64 = 44.0 / 48.0;
+pub const STROKE_RATIO: f64 = 4.0 / 48.0;
+pub const ICON_PAD_RATIO: f64 = 2.0 / 1080.0;
+
+/// why: 用户只调比例，像素与合法性校验收在metrics里，布局拿到的永远是一组合法几何量。
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub font_size_ratio: f64,
+    pub lane_height_ratio: f64,
+    pub speed_ratio: f64,
+    pub top_ratio: f64,
+    pub gap_ratio: f64,
+    pub area_ratio: f64,
+    pub icon_ratio: f64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            font_size_ratio: FONT_SIZE_RATIO,
+            lane_height_ratio: LANE_HEIGHT_RATIO,
+            speed_ratio: SPEED_RATIO,
+            top_ratio: TOP_RATIO,
+            gap_ratio: GAP_RATIO,
+            area_ratio: AREA_RATIO,
+            icon_ratio: ICON_RATIO,
+        }
+    }
+}
+
+impl Config {
+    /// why: 比例只按画面高度缩放，1080p输入必须还原成参考实现的48/68/260/8/80/44/2与6条轨道。
+    pub fn metrics(&self, width: u32, height: u32) -> Result<Metrics> {
+        if width == 0 || height == 0 {
+            return Err(Error::Usage(format!("视频尺寸 {width}x{height} 无效")));
+        }
+        unit_ratio("字号比例", self.font_size_ratio)?;
+        positive("行高倍数", self.lane_height_ratio)?;
+        positive("速度倍数", self.speed_ratio)?;
+        unit_ratio("弹幕区域比例", self.area_ratio)?;
+        non_negative("顶部间距比例", self.top_ratio)?;
+        non_negative("同轨间距比例", self.gap_ratio)?;
+        non_negative("表情边长倍数", self.icon_ratio)?;
+
+        let px = f64::from(height);
+        let font_px = self.font_size_ratio * px;
+        let lane_height_px = self.lane_height_ratio * font_px;
+        let top_px = self.top_ratio * px;
+        let band_px = self.area_ratio * px - top_px;
+        let lanes = (band_px / lane_height_px).floor();
+        if lanes < 1.0 {
+            return Err(Error::Usage(format!(
+                "弹幕区域 {band_px:.1}px 放不下一行 {lane_height_px:.1}px"
+            )));
+        }
+        if lanes > px {
+            return Err(Error::Usage(format!(
+                "行高 {lane_height_px:.3}px 小于1px，{lanes}条轨道会超过画面高度 {height}"
+            )));
+        }
+
+        Ok(Metrics {
+            width,
+            lanes: lanes as u32,
+            lane_height_px: lane_height_px as f32,
+            icon_px: (self.icon_ratio * font_px) as f32,
+            icon_pad_px: (ICON_PAD_RATIO * px) as f32,
+            speed_px_s: (self.speed_ratio * px) as f32,
+            top_px: top_px as f32,
+            gap_px: (self.gap_ratio * px) as f32,
+        })
+    }
+
+    /// why: 描边不参与布局，只有合成需要，按字号比例单独给出，core的Metrics因此不必带它。
+    pub fn stroke_px(&self, height: u32) -> f32 {
+        (STROKE_RATIO * self.font_size_ratio * f64::from(height)) as f32
+    }
+}
+
+fn unit_ratio(name: &str, value: f64) -> Result<()> {
+    finite(name, value)?;
+    if value > 1.0 {
+        return Err(Error::Usage(format!("{name} 应不大于1，收到 {value}")));
+    }
+    Ok(())
+}
+
+fn positive(name: &str, value: f64) -> Result<()> {
+    finite(name, value)?;
+    if value <= 0.0 {
+        return Err(Error::Usage(format!("{name} 应为正数，收到 {value}")));
+    }
+    Ok(())
+}
+
+fn non_negative(name: &str, value: f64) -> Result<()> {
+    finite(name, value)?;
+    if value < 0.0 {
+        return Err(Error::Usage(format!("{name} 不能为负，收到 {value}")));
+    }
+    Ok(())
+}
+
+fn finite(name: &str, value: f64) -> Result<()> {
+    if value.is_finite() {
+        return Ok(());
+    }
+    Err(Error::Usage(format!("{name} 必须是有限数，收到 {value}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+
+    #[test]
+    fn resolves_1080p_geometry_to_reference_pixels() {
+        let m = Config::default().metrics(1920, 1080).unwrap();
+        assert!((m.lane_height_px - 68.0).abs() < 0.01);
+        assert_eq!(m.lanes, 10);
+        assert!((m.top_px - 8.0).abs() < 0.01);
+        assert!((m.gap_px - 80.0).abs() < 0.01);
+        assert!((m.icon_px - 44.0).abs() < 0.01);
+        assert!((m.icon_pad_px - 2.0).abs() < 0.01);
+        assert!((m.speed_px_s - 260.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn scales_with_video_height() {
+        let m = Config::default().metrics(1280, 720).unwrap();
+        assert!(m.lanes > 0);
+        assert!((m.speed_px_s - 720.0 * (260.0 / 1080.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn stroke_follows_font_size() {
+        let config = Config::default();
+        assert!((config.stroke_px(1080) - 4.0).abs() < 0.01);
+        assert!((config.stroke_px(540) - 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn rejects_non_finite_ratios() {
+        for apply in [
+            (|c: &mut Config| c.speed_ratio = f64::NAN) as fn(&mut Config),
+            |c: &mut Config| c.speed_ratio = f64::INFINITY,
+            |c: &mut Config| c.gap_ratio = f64::NAN,
+            |c: &mut Config| c.top_ratio = f64::NAN,
+            |c: &mut Config| c.lane_height_ratio = f64::NAN,
+            |c: &mut Config| c.icon_ratio = f64::NAN,
+            |c: &mut Config| c.font_size_ratio = f64::NAN,
+            |c: &mut Config| c.area_ratio = f64::NAN,
+        ] {
+            let mut config = Config::default();
+            apply(&mut config);
+            assert!(config.metrics(1920, 1080).is_err(), "非有限比例应当被拒绝");
+        }
+    }
+
+    #[test]
+    fn rejects_lane_count_beyond_video_height() {
+        let config = Config {
+            lane_height_ratio: 1.0e-9,
+            ..Config::default()
+        };
+        let err = config.metrics(1920, 1080).unwrap_err();
+        assert!(format!("{err}").contains("轨道"));
+    }
+
+    #[test]
+    fn rejects_empty_frame_size() {
+        assert!(Config::default().metrics(0, 1080).is_err());
+        assert!(Config::default().metrics(1920, 0).is_err());
+    }
+}

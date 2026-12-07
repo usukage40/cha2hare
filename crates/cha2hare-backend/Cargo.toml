@@ -1,0 +1,22 @@
+[package]
+name = "cha2hare-backend"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "统一后端：源适配、几何换算、任务编排与进度反馈，CLI与GUI共用同一条流水线"
+
+[dependencies]
+cha2hare-core = { path = "../cha2hare-core" }
+cha2hare-render = { path = "../cha2hare-render" }
+cha2hare-toolchain = { path = "../cha2hare-toolchain" }
+dirs = "5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = "3"
+
+[features]
+default = []
+install = ["cha2hare-toolchain/install"]
+
+[lints]
+workspace = true
