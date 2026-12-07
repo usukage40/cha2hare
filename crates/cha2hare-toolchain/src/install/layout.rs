@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::install::manifest::Entry;
+use crate::install::manifest::Plan;
 use crate::target::Target;
 use crate::tool::Tool;
 use crate::version::Version;
@@ -67,7 +67,7 @@ pub fn mark_executable(path: &Path) -> Result<()> {
 }
 
 /// why: ffmpeg与ffprobe安装在同一个版本目录下，先装完的不能被后装的覆盖掉目录。
-pub fn install_dir_for(entry: &Entry, root: &Path) -> Result<PathBuf> {
+pub fn install_dir_for(entry: &Plan, root: &Path) -> Result<PathBuf> {
     let version = entry.version().ok_or_else(|| Error::Capability {
         tool: entry.tool.to_string(),
         detail: format!("安装表里的版本 {} 无法解析", entry.version),
@@ -105,7 +105,7 @@ mod tests {
             arch: Arch::Arm64,
         };
         let entry = lookup(Tool::Ffmpeg, target).unwrap();
-        let dir = install_dir_for(entry, &scratch("install")).unwrap();
+        let dir = install_dir_for(&entry.plan(), &scratch("install")).unwrap();
         assert!(dir.ends_with("ffmpeg/6.0/macos-arm64"));
         assert!(binary_path(&dir, Tool::Ffmpeg, target).ends_with("ffmpeg"));
     }

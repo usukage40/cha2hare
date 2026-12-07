@@ -111,6 +111,16 @@ pub fn install(tools: &[Tool], report: &mut impl FnMut(InstallEvent)) -> Result<
     Ok(())
 }
 
+// why: 退回内置表说明装的是钉死的旧版，名字里带有标记才不会让人以为已经是最新版。
+fn summary(installed: &Installed) -> String {
+    let source = if installed.upstream {
+        ""
+    } else {
+        "（离线清单，可能不是最新）"
+    };
+    format!("{}（{}）{source}", installed.version, installed.license)
+}
+
 type InstallOne<'a> = dyn FnMut(&Path, Tool, &mut dyn FnMut(Progress)) -> Result<Installed> + 'a;
 
 fn run_batch(
@@ -125,10 +135,7 @@ fn run_batch(
             report(InstallEvent::from_progress(*tool, progress));
         });
         match result {
-            Ok(installed) => report(InstallEvent::finished(
-                *tool,
-                format!("{}（{}）", installed.version, installed.license),
-            )),
+            Ok(installed) => report(InstallEvent::finished(*tool, summary(&installed))),
             Err(err) => report(InstallEvent::failed(*tool, err.to_string())),
         }
     }
@@ -174,6 +181,7 @@ mod tests {
             version: String::from(version),
             path: std::path::PathBuf::from("/tmp/cha2hare-fake"),
             license: "MIT",
+            upstream: true,
         }
     }
 

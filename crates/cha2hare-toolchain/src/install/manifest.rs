@@ -3,7 +3,7 @@ use crate::target::{Arch, Os, Target};
 use crate::tool::Tool;
 use crate::version::Version;
 
-/// why: 下载地址与校验值写死在内置表里，安装时才联网，避免把版本判断散到调用处。
+/// why: 下载地址与校验值写在表里作为兜底，安装时才联网，避免把版本判断散到调用处。
 #[derive(Debug, Clone, Copy)]
 pub struct Entry {
     pub tool: Tool,
@@ -13,6 +13,43 @@ pub struct Entry {
     pub url: &'static str,
     pub sha256: &'static str,
     pub license: License,
+}
+
+/// why: 上游解析出来的版本与校验值是运行时字符串，与内置表统一成同一个用途的结构再交给下载。
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub tool: Tool,
+    pub target: Target,
+    pub version: String,
+    pub archive: Archive,
+    pub url: String,
+    pub sha256: String,
+    pub license: License,
+}
+
+impl Plan {
+    pub fn version(&self) -> Option<Version> {
+        Version::parse(&self.version)
+    }
+
+    pub fn file_name(&self) -> String {
+        self.url.rsplit('/').next().unwrap_or(&self.url).to_owned()
+    }
+}
+
+impl Entry {
+    /// why: 内置表与上游解析结果要能走同一条下载路径，这里补上静态到拥有字符串的转换。
+    pub fn plan(&self) -> Plan {
+        Plan {
+            tool: self.tool,
+            target: self.target,
+            version: String::from(self.version),
+            archive: self.archive,
+            url: String::from(self.url),
+            sha256: String::from(self.sha256),
+            license: self.license,
+        }
+    }
 }
 
 /// why: 各上游的打包方式不同，可执行文件可能是裸文件、gzip流，也可能埋在归档的深层目录里。
@@ -67,6 +104,39 @@ pub fn lookup(tool: Tool, target: Target) -> Result<&'static Entry> {
             tool: tool.to_string(),
             target: target.slug(),
         })
+}
+
+/// why: yt-dlp要优先用上游最新稳定版，解析不到时退回内置表；回退是否可接受由调用方按新鲜度决定。
+pub fn resolve(tool: Tool, target: Target) -> Result<Resolution> {
+    let fallback = lookup(tool, target)?.plan();
+    if tool != Tool::YtDlp {
+        return Ok(Resolution {
+            plan: fallback,
+            upstream: false,
+        });
+    }
+    match crate::install::upstream::latest(target) {
+        Ok(release) => Ok(Resolution {
+            plan: Plan {
+                version: release.version.to_string(),
+                url: release.url,
+                sha256: release.sha256,
+                ..fallback
+            },
+            upstream: true,
+        }),
+        Err(_) => Ok(Resolution {
+            plan: fallback,
+            upstream: false,
+        }),
+    }
+}
+
+/// why: 回退到内置表会装回旧版，调用方必须知道这次是从上游取的还是退回钉死的版本。
+#[derive(Debug, Clone)]
+pub struct Resolution {
+    pub plan: Plan,
+    pub upstream: bool,
 }
 
 /// why: ffmpeg与ffprobe必须同版本同来源，分表维护会漂移，这里让它们一起取。

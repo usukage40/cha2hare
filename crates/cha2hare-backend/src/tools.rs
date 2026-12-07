@@ -9,6 +9,9 @@ pub mod install;
 #[cfg(feature = "install")]
 pub use install::{InstallEvent, InstallPhase, install};
 
+// why: yt-dlp每月都有新签名脚本，留出半年余量既能挡住明显过旧的版本，又不会逼人频繁升级。
+const YTDLP_MAX_AGE_DAYS: u32 = 180;
+
 /// why: 灯色三态要能被界面直接匹配，灰色留给还没查完的工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
@@ -65,9 +68,9 @@ impl ToolReport {
     }
 }
 
-/// why: 启动检查只要求工具能报出版本，libass这类能力留到真要烧字幕时再拦，免得开局就逼人下载。
+// why: 启动检查只要求工具能跑，libass这类能力留到真要烧字幕时再拦；yt-dlp必须够新，YouTube的签名脚本随发版更新。
 pub fn requirement() -> Requirement {
-    Requirement::default()
+    Requirement::default().within_days(YTDLP_MAX_AGE_DAYS)
 }
 
 /// why: 检查失败也要有灯可显示，错误在边界处收敛成红灯。
@@ -139,5 +142,26 @@ mod tests {
         assert_eq!(report.detail, "6.0");
         assert!(report.passed());
         assert!(inventory::healthy(&status(true, None)));
+    }
+
+    // why: 托管目录里的旧版正是当初没被拦住的那类，锁定它必须亮红灯，否则会一路滑到抓取时才炸。
+    #[test]
+    fn flags_a_yt_dlp_older_than_the_freshness_window() {
+        let capability = cha2hare_toolchain::Capability {
+            version: cha2hare_toolchain::Version::parse("2020.01.01").unwrap(),
+            libass: false,
+            path: std::path::PathBuf::from("/opt/bin/yt-dlp"),
+        };
+        let err = capability
+            .enforce(&super::requirement(), Tool::YtDlp)
+            .unwrap_err();
+        let report = ToolReport::failed(Tool::YtDlp, err.to_string());
+        assert_eq!(report.mark, Mark::Failed);
+        assert!(report.detail.contains("请升级"), "{}", report.detail);
+        assert!(
+            report.detail.contains("/opt/bin/yt-dlp"),
+            "{}",
+            report.detail
+        );
     }
 }

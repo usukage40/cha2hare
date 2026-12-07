@@ -51,6 +51,22 @@ fn user_agent() -> String {
     format!("cha2hare/{}", env!("CARGO_PKG_VERSION"))
 }
 
+// why: CDN偶发连接重置，一次重试就能过，不该让整份抓取因为单张图作废。
+fn attempt(fetcher: &dyn Fetcher, url: &str) -> Result<Vec<u8>> {
+    const ATTEMPTS: usize = 2;
+    let mut last = None;
+    for _ in 0..ATTEMPTS {
+        match fetcher.fetch(url) {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) => last = Some(err),
+        }
+    }
+    Err(last.unwrap_or_else(|| Error::Emoji {
+        id: url.to_owned(),
+        detail: String::from("取图没有执行"),
+    }))
+}
+
 /// why: 图标以内容嗅探方式读取，因此缓存文件不必按扩展名区分格式，名字只承担唯一性。
 #[derive(Debug, Clone)]
 pub struct Cache {
@@ -104,7 +120,7 @@ impl Cache {
         if let Some(path) = self.get(id) {
             return Ok(path);
         }
-        let bytes = fetcher.fetch(url)?;
+        let bytes = attempt(fetcher, url)?;
         self.store(id, &bytes)
     }
 

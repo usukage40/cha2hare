@@ -64,6 +64,10 @@ fn base(options: &Options) -> Vec<String> {
         args.push(String::from("--cookies"));
         args.push(cookies.display().to_string());
     }
+    if let Some(browser) = options.cookies_from_browser.as_deref() {
+        args.push(String::from("--cookies-from-browser"));
+        args.push(browser.to_owned());
+    }
     args
 }
 
@@ -123,6 +127,7 @@ mod tests {
         request.options = Options {
             js_runtime: Some(String::from("node")),
             cookies: Some(PathBuf::from("/tmp/cookies.txt")),
+            cookies_from_browser: Some(String::from("firefox")),
         };
         let args = build(&request);
         let runtime = position(&args, "--js-runtimes");
@@ -131,6 +136,20 @@ mod tests {
         assert_eq!(args[location + 1], "/opt/bin/ffmpeg");
         let cookies = position(&args, "--cookies");
         assert_eq!(args[cookies + 1], "/tmp/cookies.txt");
+        let browser = position(&args, "--cookies-from-browser");
+        assert_eq!(args[browser + 1], "firefox");
+    }
+
+    #[test]
+    fn omits_the_browser_source_when_only_a_cookie_file_is_given() {
+        let mut request = base();
+        request.options = Options {
+            js_runtime: None,
+            cookies: Some(PathBuf::from("/tmp/cookies.txt")),
+            cookies_from_browser: None,
+        };
+        let args = build(&request);
+        assert!(!args.iter().any(|arg| arg == "--cookies-from-browser"));
     }
 
     #[test]

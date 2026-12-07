@@ -19,6 +19,7 @@ pub fn fetch(url: &str, destination: &Path, progress: &mut dyn FnMut(Progress)) 
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(None)
         .timeout_connect(Some(CONNECT_TIMEOUT))
+        .proxy(ureq::Proxy::try_from_env())
         .build()
         .into();
     let mut last = String::new();

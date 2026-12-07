@@ -1,4 +1,5 @@
 pub mod args;
+mod login;
 
 use crate::error::{Error, Result};
 use crate::exec;
@@ -18,6 +19,8 @@ pub struct Options {
     /// why: 签名求解要用外部JS运行时，未指定时交给yt-dlp自己挑。
     pub js_runtime: Option<String>,
     pub cookies: Option<PathBuf>,
+    /// why: 直接读浏览器数据库省掉导出文件这一步，取值形如`firefox`或`chrome:Profile 1`。
+    pub cookies_from_browser: Option<String>,
 }
 
 /// why: 下载参数随版本漂移，构造集中成纯函数后才能用快照测试盯住命令行。
@@ -103,25 +106,86 @@ pub struct Video {
 pub fn run(ytdlp: &Path, request: &Download) -> Result<String> {
     let args = args::build(request);
     let out = exec::capture(ytdlp, &args)?;
-    out.into_message("yt-dlp")
+    into_message(out)
 }
 
 /// why: 判定直播状态要先读元数据，这一趟不落盘，失败时给出yt-dlp自己的说法。
 pub fn probe(ytdlp: &Path, url: &str, options: &Options) -> Result<Video> {
     let out = exec::capture(ytdlp, &args::probe(url, options))?;
-    let text = out.into_message("yt-dlp")?;
-    let line = text
-        .lines()
-        .rev()
-        .find(|line| line.trim_start().starts_with('{'))
-        .ok_or_else(|| Error::Probe(String::from("yt-dlp 没有输出元数据")))?;
-    serde_json::from_str(line).map_err(|err| Error::Probe(format!("yt-dlp 元数据无法解析: {err}")))
+    let text = into_message(out)?;
+    let object =
+        object_block(&text).ok_or_else(|| Error::Probe(String::from("yt-dlp 没有输出元数据")))?;
+    serde_json::from_str(object)
+        .map_err(|err| Error::Probe(format!("yt-dlp 元数据无法解析: {err}")))
+}
+
+// why: `--print #j`输出的是缩进过的多行JSON，按行取会只剩一个左括号，必须把整块花括号抽出来。
+fn object_block(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, ch) in text[start..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&text[start..=start + offset]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// why: 只有成品文件真的落盘才算抓取成功，yt-dlp在无聊天回放时退出码依旧是0。
 pub fn chat(ytdlp: &Path, request: &ChatLog) -> Result<PathBuf> {
-    exec::capture(ytdlp, &args::chat(request))?;
+    let out = exec::capture(ytdlp, &args::chat(request))?;
+    into_message(out)?;
     require_log(request)
+}
+
+// why: 抓取要边下边报进度，失败时stderr由Pipe保留，这里只负责把可照办的失败换成对应提示。
+fn explain(status: &str, stderr: &str) -> Error {
+    if login::challenge_failed(stderr) {
+        return Error::Challenge {
+            tool: String::from("yt-dlp"),
+            detail: String::from("签名脚本没能求解，通常是yt-dlp版本过旧或缺少JS运行时"),
+        };
+    }
+    match login::classify(stderr) {
+        Some(reason) => Error::SignIn {
+            tool: String::from("yt-dlp"),
+            reason,
+        },
+        None => Error::Process {
+            program: String::from("yt-dlp"),
+            status: status.to_owned(),
+            stderr: stderr.to_owned(),
+        },
+    }
+}
+
+// why: 所有yt-dlp调用都要把登录限制归成一类，只在成功路径分支上放一处，调用处不必各写一遍。
+fn into_message(out: exec::Captured) -> Result<String> {
+    match out.into_message("yt-dlp") {
+        Ok(text) => Ok(text),
+        Err(Error::Process { status, stderr, .. }) => Err(explain(&status, &stderr)),
+        Err(other) => Err(other),
+    }
 }
 
 /// why: 直播回放常有数小时，调用方要能边下边报进度，为此把子进程留在手上轮询。
@@ -156,8 +220,11 @@ impl ChatRun {
     }
 
     pub fn finish(self) -> Result<PathBuf> {
-        self.pipe.finish("yt-dlp")?;
-        require_log(&self.request)
+        match self.pipe.finish("yt-dlp") {
+            Ok(_) => require_log(&self.request),
+            Err(Error::Process { status, stderr, .. }) => Err(explain(&status, &stderr)),
+            Err(other) => Err(other),
+        }
     }
 }
 
@@ -215,9 +282,14 @@ mod tests {
         let request = ChatLog::new("u", "/tmp/chat").with_options(Options {
             js_runtime: Some(String::from("node")),
             cookies: Some(PathBuf::from("cookies.txt")),
+            cookies_from_browser: Some(String::from("firefox")),
         });
         assert_eq!(request.options.js_runtime.as_deref(), Some("node"));
         assert_eq!(request.options.cookies, Some(PathBuf::from("cookies.txt")));
+        assert_eq!(
+            request.options.cookies_from_browser.as_deref(),
+            Some("firefox")
+        );
     }
 
     #[test]
@@ -239,5 +311,31 @@ mod tests {
         assert_eq!(video.was_live, Some(true));
         assert_eq!(video.width, Some(1920));
         assert_eq!(video.duration, Some(3723.5));
+    }
+
+    // why: `--print #j`实测是缩进多行，这里用同样的形状确认整块被抽出来反序列化成功。
+    #[test]
+    fn lifts_a_pretty_printed_projection_out_of_the_stream() {
+        let text = concat!(
+            "{\n    \"live_status\": \"was_live\",\n    \"id\": \"abc\",\n",
+            "    \"title\": \"含 } 与 { 的标题\",\n    \"was_live\": true\n}\n",
+        );
+        let video: Video = serde_json::from_str(super::object_block(text).unwrap()).unwrap();
+        assert_eq!(video.id, "abc");
+        assert_eq!(video.title, "含 } 与 { 的标题");
+        assert_eq!(video.was_live, Some(true));
+    }
+
+    #[test]
+    fn ignores_leading_noise_before_the_projection() {
+        let text = "WARNING: 无关提示\n{\n  \"id\": \"abc\"\n}\n";
+        let video: Video = serde_json::from_str(super::object_block(text).unwrap()).unwrap();
+        assert_eq!(video.id, "abc");
+    }
+
+    #[test]
+    fn reports_nothing_when_the_projection_never_closes() {
+        assert!(super::object_block("WARNING: 没有元数据\n").is_none());
+        assert!(super::object_block("{\"id\": \"abc\"").is_none());
     }
 }

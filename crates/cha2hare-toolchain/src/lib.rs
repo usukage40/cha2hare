@@ -25,7 +25,7 @@ pub mod ytdlp;
 pub mod install;
 
 pub use capability::{Capability, Requirement};
-pub use error::{Error, Result};
+pub use error::{Error, Result, SignIn};
 pub use ffmpeg::encode::EncodeOptions;
 pub use ffmpeg::{DecodeRequest, FramesIn, FramesOut};
 pub use ffprobe::MediaInfo;

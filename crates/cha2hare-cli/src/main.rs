@@ -3,9 +3,12 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     match cha2hare_cli::cli::run() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("错误: {err}");
-            ExitCode::from(err.code())
+        Err(failure) => {
+            eprintln!("{}", failure.headline());
+            if let Some(hint) = failure.hint() {
+                eprintln!("  {hint}");
+            }
+            ExitCode::from(failure.code())
         }
     }
 }
