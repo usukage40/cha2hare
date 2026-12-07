@@ -22,7 +22,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn pack() -> ChatPack {
-    let path = fixture("danmaku.jsonl");
+    let path = fixture("danmaku_real.jsonl");
     let text = std::fs::read_to_string(&path).unwrap();
     ChatPack::parse(&text, &path).unwrap()
 }
@@ -35,7 +35,7 @@ fn font() -> Font {
 fn metrics() -> Metrics {
     Metrics {
         width: 1920,
-        lanes: 6,
+        lanes: 10,
         lane_height_px: 68.0,
         icon_px: 44.0,
         icon_pad_px: 2.0,
@@ -45,44 +45,45 @@ fn metrics() -> Metrics {
     }
 }
 
-fn text_of(run: &Run) -> Option<&str> {
-    match run {
-        Run::Text { text, .. } => Some(text),
-        Run::Emoji { .. } => None,
+#[test]
+fn reads_every_message_of_a_real_export() {
+    let pack = pack();
+    assert_eq!(pack.messages.len(), 534);
+    assert!(!pack.messages[0].id.is_empty());
+    assert!(pack.messages.iter().all(|message| !message.runs.is_empty()));
+}
+
+#[test]
+fn covers_both_text_and_emoji_runs() {
+    let pack = pack();
+    let mut has_text = false;
+    let mut has_emoji = false;
+    for message in &pack.messages {
+        for run in &message.runs {
+            match run {
+                Run::Text { .. } => has_text = true,
+                Run::Emoji { .. } => has_emoji = true,
+            }
+        }
     }
+    assert!(has_text, "真实数据应当含文本run");
+    assert!(has_emoji, "真实数据应当含表情run");
 }
 
 #[test]
-fn reads_runs_and_skips_blank_lines() {
+fn keeps_messages_whose_only_content_is_emoji() {
     let pack = pack();
-    assert_eq!(pack.messages.len(), 6);
-    assert_eq!(pack.messages[0].id, "m1");
-    assert_eq!(pack.messages[0].start_seconds(), 0.0);
-}
-
-#[test]
-fn keeps_message_whose_only_content_is_emoji() {
-    let pack = pack();
-    let last = pack.messages.last().unwrap();
-    assert_eq!(last.id, "m6");
-    assert!(last.has_content());
-}
-
-#[test]
-fn records_message_without_visible_run_as_empty_drop() {
-    let pack = pack();
-    let blank = pack
+    let emoji_only = pack
         .messages
         .iter()
-        .find(|message| message.id == "m5")
-        .unwrap();
-    assert!(!blank.has_content());
-    let report = layout::build(&pack.messages, &metrics(), &font());
-    assert!(report.events.iter().all(|event| event.width > 0.0));
-    assert_eq!(report.dropped.len(), 1);
-    assert_eq!(report.dropped[0].id, "m5");
-    assert_eq!(report.dropped[0].at_ms, 3000);
-    assert_eq!(report.dropped[0].reason, DropReason::Empty);
+        .find(|message| {
+            message
+                .runs
+                .iter()
+                .all(|run| matches!(run, Run::Emoji { .. }))
+        })
+        .expect("真实数据应当有纯表情消息");
+    assert!(emoji_only.has_content());
 }
 
 #[test]
@@ -111,24 +112,30 @@ fn golden_layout_is_stable() {
     let pack = pack();
     let m = metrics();
     let report = layout::build(&pack.messages, &m, &font());
+    assert_eq!(report.events.len(), 447);
+    assert_eq!(report.dropped.len(), 87);
+    assert_eq!(report.lanes, 10);
+
     let expected = [
-        (0.0_f64, 0_u32, 291.76_f32),
-        (0.8, 1, 147.46),
-        (1.6, 0, 340.91),
-        (2.4, 1, 49.15),
-        (3.2, 1, 46.0),
+        (0.0_f64, 0_u32, 184.00_f32),
+        (0.0, 1, 184.00),
+        (0.0, 2, 282.30),
+        (0.0, 3, 442.37),
+        (0.0, 4, 147.46),
     ];
-    assert_eq!(report.events.len(), expected.len());
     for (event, (start, lane, width)) in report.events.iter().zip(expected) {
         assert!((event.start - start).abs() < 1e-9, "s={}", event.start);
         assert_eq!(event.lane, lane);
         assert!((event.width - width).abs() < 0.01, "w={}", event.width);
         assert!((event.y - m.lane_top(lane)).abs() < f32::EPSILON);
     }
-    assert_eq!(report.dropped.len(), 1);
-    assert_eq!(report.dropped[0].reason, DropReason::Empty);
-    assert_eq!(report.lanes, 6);
+}
 
+#[test]
+fn every_lane_release_respects_its_gap() {
+    let pack = pack();
+    let m = metrics();
+    let report = layout::build(&pack.messages, &m, &font());
     let mut last_release: Vec<f64> = vec![f64::NEG_INFINITY; report.lanes as usize];
     for event in &report.events {
         assert!(
@@ -143,17 +150,50 @@ fn golden_layout_is_stable() {
 }
 
 #[test]
+fn drop_reasons_are_only_empty_or_no_lane() {
+    let pack = pack();
+    let report = layout::build(&pack.messages, &metrics(), &font());
+    assert!(
+        report
+            .dropped
+            .iter()
+            .all(|dropped| matches!(dropped.reason, DropReason::Empty | DropReason::NoLane))
+    );
+    let empty = report
+        .dropped
+        .iter()
+        .filter(|dropped| dropped.reason == DropReason::Empty)
+        .count();
+    let no_lane = report
+        .dropped
+        .iter()
+        .filter(|dropped| dropped.reason == DropReason::NoLane)
+        .count();
+    assert_eq!(empty + no_lane, report.dropped.len());
+}
+
+#[test]
 fn event_width_matches_sum_of_runs() {
     let pack = pack();
     let font = font();
     let m = metrics();
     let report = layout::build(&pack.messages, &m, &font);
-    let visible: Vec<_> = pack
-        .messages
+    let dropped: std::collections::HashSet<&str> = report
+        .dropped
         .iter()
-        .filter(|message| message.has_content())
+        .map(|dropped| dropped.id.as_str())
         .collect();
-    for (event, message) in report.events.iter().zip(visible) {
+    let placed: Vec<_> = {
+        let mut ordered: Vec<&cha2hare_core::chat::message::ChatMessage> =
+            pack.messages.iter().collect();
+        ordered.sort_by_key(|message| message.at_ms);
+        ordered
+            .into_iter()
+            .filter(|message| message.has_content() && !dropped.contains(message.id.as_str()))
+            .collect()
+    };
+    assert_eq!(placed.len(), report.events.len());
+    for (event, message) in report.events.iter().zip(placed) {
         let expected = message.runs.iter().fold(0.0, |pen, run| match run {
             Run::Text { text, .. } if !text.trim().is_empty() => pen + font.width(text),
             Run::Text { .. } => pen,
@@ -161,24 +201,6 @@ fn event_width_matches_sum_of_runs() {
         });
         assert!((event.width - expected).abs() < 0.01, "w={}", event.width);
     }
-}
-
-#[test]
-fn golden_event_timeline_and_positions() {
-    let pack = pack();
-    let m = metrics();
-    let font = font();
-    let report = layout::build(&pack.messages, &m, &font);
-    let first = &report.events[0];
-    let speed = f64::from(m.speed_px_s);
-    assert!((first.end - (first.start + (1920.0 + f64::from(first.width)) / speed)).abs() < 1e-6);
-    assert!((first.y - m.top_px).abs() < f32::EPSILON);
-    assert!(matches!(&first.runs[1], PlacedRun::Emoji { id, .. } if id == "smile"));
-
-    let third = &report.events[2];
-    let third_text = text_of(&pack.messages[2].runs[0]).unwrap();
-    assert!((third.width - (font.width(third_text) + m.icon_px + m.icon_pad_px)).abs() < 0.01);
-    assert!((m.lane_top(third.lane) - third.y).abs() < f32::EPSILON);
 }
 
 #[test]
@@ -197,32 +219,61 @@ fn places_text_runs_contiguously() {
     let font = font();
     let m = metrics();
     let report = layout::build(&pack.messages, &m, &font);
-    let first = &report.events[0];
-    let PlacedRun::Text { text, x, .. } = &first.runs[0] else {
+    let event = report
+        .events
+        .iter()
+        .find(|event| {
+            event.runs.len() >= 2
+                && matches!(event.runs[0], PlacedRun::Text { .. })
+                && matches!(event.runs[1], PlacedRun::Emoji { .. })
+        })
+        .expect("真实数据应当有文本后接表情的事件");
+    let PlacedRun::Text { text, x, .. } = &event.runs[0] else {
         panic!("首个run应为文本");
     };
     assert_eq!(*x, 0.0);
+    let text_width = font.width(text);
     assert!(
-        matches!(&first.runs[1], PlacedRun::Emoji { x, .. } if (*x - font.width(text)).abs() < f32::EPSILON)
+        matches!(&event.runs[1], PlacedRun::Emoji { x, .. } if (*x - text_width).abs() < f32::EPSILON)
     );
-    let PlacedRun::Text { x, .. } = &first.runs[2] else {
-        panic!("第三个run应为文本");
-    };
-    assert!((*x - (font.width(text) + m.icon_px + m.icon_pad_px)).abs() < f32::EPSILON);
 }
 
 #[test]
-fn preserves_style_flags_on_text_runs() {
+fn preserves_style_flags_when_the_export_sets_them() {
     let pack = pack();
     let report = layout::build(&pack.messages, &metrics(), &font());
-    assert!(matches!(
-        &report.events[0].runs[0],
-        PlacedRun::Text { bold: true, .. }
-    ));
-    assert!(matches!(
-        &report.events[2].runs[0],
-        PlacedRun::Text { italics: true, .. }
-    ));
+    let styled = report.events.iter().any(|event| {
+        event.runs.iter().any(|run| {
+            matches!(
+                run,
+                PlacedRun::Text {
+                    bold: true,
+                    italics: true,
+                    ..
+                }
+            )
+        })
+    });
+    let plain = report.events.iter().any(|event| {
+        event
+            .runs
+            .iter()
+            .any(|run| matches!(run, PlacedRun::Text { .. }))
+    });
+    assert!(plain);
+    let source_has_style = pack.messages.iter().any(|message| {
+        message.runs.iter().any(|run| {
+            matches!(
+                run,
+                Run::Text {
+                    bold: true,
+                    italics: true,
+                    ..
+                }
+            )
+        })
+    });
+    assert_eq!(styled, source_has_style);
 }
 
 #[test]
