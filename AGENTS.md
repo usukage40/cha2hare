@@ -1,6 +1,6 @@
 # 工程约束
 
-虚拟 workspace，成员在 `crates/` 与 `tools/`。代码规范由 `Cargo.toml` 的 `[workspace.lints]` 强制，所有成员共用一份。以下须全绿：
+虚拟 workspace，成员在 `crates/` 与 `tools/`。风格由 workspace 级的 lint 配置统一强制，本文不复制清单；与配置冲突时以配置为准。合并前须全绿：
 
 ```sh
 cargo fmt --all --check
@@ -12,19 +12,24 @@ cargo test --workspace
 
 ## 分层
 
-- `cha2hare-core`：消息解析、文本度量、轨道布局。依赖只有 `fontdue`、`serde`、`serde_json`，不碰 `image`、`ffmpeg`。
-- `cha2hare-toolchain`：外部可执行文件的定位、探测、安装与调用，覆盖 ffmpeg、ffprobe、yt-dlp、node。只依赖 std 与 `dirs`/`serde`，不依赖 core 与 render。下载安装能力在 `install` feature 后面，默认关闭。
-- `cha2hare-backend`：统一后端的唯一入口。源适配（本地 JSONL 与 YouTube 直播回放）、比例到像素的几何换算、任务编排、ASS 片段平移、进度与取消都在这里。依赖 core、render、toolchain 与 `serde`/`serde_json`，不碰 `image`。所有前端都只认这一层。
-- `cha2hare-render`：纯合成。帧缓冲、字形按需光栅化、精灵、图标缩放与混合。依赖 core 与 `image`、`fontdue`，不依赖 toolchain，不拼 ffmpeg 命令行，不做文件编排。
-- `cha2hare-cli`：命令行入口。依赖 backend、toolchain 与 `clap`，不碰 core、render 的 `image` 与 ffmpeg。
-- `cha2hare-gui`：图形界面与 `main`。依赖 gpui 与 backend，不碰 `image` 与 ffmpeg。gpui 固定到 git commit，拉取依赖需要网络。
-- `tools/comment_lint`：注释规范检查器，不算产品 crate。
+依赖方向单向：上层只认下层的公开能力，下层不知道上层的存在。跨过一层直接调用下层私有能力，说明这一层缺了该有的抽象，应当补在层里而不是绕过去。
 
-进度等副作用经回调外传，渲染层不直接写 stdout。字形必须懒加载：加载字体只解析表结构，某个事件被激活时才补齐它用到的字符，禁止在加载字体时把所有字形光栅化一遍。
+- `cha2hare-core`：消息模型、文本度量、轨道布局。纯计算，不读文件，不涉及渲染与视频 IO。
+- `cha2hare-render`：纯合成。把布局结果画进帧缓冲，负责字形与图标。不做解码编码，不拼外部命令行，不做任务编排。
+- `cha2hare-toolchain`：外部可执行文件的定位、探测、安装与调用。不依赖 core 与 render，不知道弹幕是什么。
+- `cha2hare-backend`：统一后端，所有前端唯一的入口。源适配、比例到像素的几何换算、任务编排、进度与取消都在这里。
+- `cha2hare-cli` 与 `cha2hare-gui`：前端。只消费 backend，各自负责参数解析或绘制，不直接调用更下层。
+- `tools/comment_lint`：注释规范检查器，不属于产品。
 
-抓取聊天回放是显式动作：先按 `live_status` 判定，只有 `was_live` 才下载，成品按 core 的 JSONL 形态落盘，表情清单与图标同目录存放。
+## 设计原则
 
-工具查找顺序固定为：显式路径 → 托管目录（`<data>/cha2hare/tools/<tool>/.current` 指向的版本目录）→ `PATH`。托管目录可用 `CHA2HARE_TOOLS_DIR` 覆盖。安装是显式动作，只有用户主动发起安装才下载。
+- 副作用外传：进度与日志由前端决定去处，库层不写 stdout。
+- 字形懒加载：加载字体只解析表结构，某个事件被激活时才补齐它用到的字符，不在加载时把全部字形光栅化一遍。
+- 抓取是显式动作：先按直播状态判定，只有回放可抓时才下载。成品落成 core 认识的 JSONL 形态，表情清单与图标跟它同目录。
+- 工具查找顺序固定：显式路径 → 托管目录 → `PATH`，托管目录可整体覆盖。
+- 安装是显式动作：只有用户主动发起才下载，不在启动或首次使用时静默联网。
+- 解码与合成解耦：合成层只认帧缓冲，不关心帧来自源视频还是空白画面。
+- 参数在开跑前校验：非法比例、非法区间、不匹配的容器都在写第一帧之前拦下，不让深层工具抛一句英文了事。
 
 ## 界面
 
@@ -37,16 +42,9 @@ cargo test --workspace
 
 ## 注释
 
-默认不写注释。只有踩过坑、或代码容易引起歧义的地方才写，由 `tools/comment_lint` 强制。
+默认不写注释。只有两种用途：记录为什么这样做，以及说明 unsafe 的安全性约定。前缀、位置与行数限制由 `tools/comment_lint` 强制，以其为准。
 
-- 只有两种用途：记录为什么这样做（`why:`），以及说明 unsafe 的安全性约定（`SAFETY:`）。
-- 前缀只认 `why:`、`WHY:`、`SAFETY:` 三种，必须带冒号，其余写法一律不合规。
-- 规则对文档注释与普通注释一视同仁：`///` 与 `//!` 的块首行同样要带上述前缀。
-- 普通单行注释 `//` 一个块只能写一行，连续两行及以上不合规。
-- 文档注释块内首行带前缀后，后续行可正常续写，不受行数限制。
-- 文档注释仍只能写在导出符号上，且不得写在函数体内。
-
-复述符号名、复述签名、翻译标识符的注释一律删除：这类信息从代码本身就能读到。项目当前没有 unsafe，`SAFETY:` 暂无用武之地。
+复述符号名、复述签名、翻译标识符的注释一律删除：这类信息从代码本身就能读到。
 
 检查命令：
 
@@ -54,28 +52,16 @@ cargo test --workspace
 cargo run --quiet -p comment-lint -- .
 ```
 
+## 代码风格
+
+宁可让签名长一点，也不要在调用处埋坑。以下方向由 lint 强制，写代码时按此对齐。
+
+- 错误处理：用 `?`、`ok_or_else`、`let ... else` 传播，非测试代码不 panic；确需断言时写明此处为何不可能失败。手写错误类型够用就不引入第三方错误库。
+- 控制流：尾部表达式省 `return` 与分号；布尔判断用 `matches!`；嵌套 `if let` 用 `let ... else` 提前返回拉平主路径。
+- 借用与所有权：生命周期能省就省；只读入参传 `&str`、`&[T]` 或 `impl AsRef<str>`；遇到借用报错先理清所有权，不用 `clone` 掩盖。
+- 遍历与格式：迭代器优先，不用下标循环；格式串写内联变量。
+- 类型与豁免：嵌套泛型过长时用类型别名或 `impl Trait` 收敛；每个 `allow` 写明理由。
+
 ## 模块与导入
 
-`mod_module_files` 为 `forbid`，无法局部豁免。子模块写成 `src/foo.rs` 与 `src/foo/` 并置，不新建 `src/foo/mod.rs`。不写 `extern crate`，同路径导入合并成 `use std::collections::{BTreeMap, HashMap};` 一行，禁用 `use foo::*`。
-
-## 错误处理
-
-`unwrap_used`、`expect_used` 在非测试代码中是 `deny`，用 `?`、`ok_or_else` 或 `let ... else` 传播；测试经 crate 级 `cfg_attr(test, allow(.., reason = ".."))` 豁免。必须 `expect` 时，`reason` 写出此处为何不可能失败，而非 should not fail。
-
-`thiserror` / `anyhow` 尚未引入。新增前先确认标准库手写错误类型是否够用；一旦引入，优先用它们替代手写 `Display` + `Error` + `From` 样板。
-
-## 控制流与表达式
-
-`needless_return`、`collapsible_if`、`collapsible_else_if`、`match_like_matches_macro`、`manual_let_else` 均为 `deny`。尾部表达式省 `return` 与分号；布尔判断用 `matches!`；嵌套 `if let` 用 `let ... else` 提前返回拉平主路径。
-
-## 借用与所有权
-
-`needless_lifetimes`、`needless_pass_by_value`、`needless_borrow`、`ptr_arg`、`redundant_clone`、`unnecessary_to_owned` 均为 `deny`。生命周期能省略就省略；只读入参用 `&str` / `&[T]` / `impl AsRef<str>`；遇到借用报错先理清所有权，不要用 `.clone()` 掩盖。
-
-## 格式化与遍历
-
-`uninlined_format_args`、`to_string_in_format_args`、`needless_range_loop` 均为 `deny`。写 `format!("{x}")`；遍历用 `iter` / `iter_mut` / `enumerate`，不要用下标循环。
-
-## 类型与豁免
-
-`type_complexity`、`wildcard_imports` 均为 `deny`。嵌套泛型过长时用类型别名或 `impl Trait` 收敛。`allow_attributes_without_reason` 要求每个 `allow` 写明 `reason = "..."`；另 `[lints.rust] unused = "deny"` 拦截未使用的函数、导入与死代码。
+子模块与父文件并置，不新建 `mod.rs`。不写 `extern crate`，同路径导入合并成一行，禁用通配导入。

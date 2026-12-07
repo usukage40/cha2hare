@@ -2,3 +2,5 @@ target/
 .cargo-home/
 .DS_Store
 demo.mp4
+
+.codegraph/
