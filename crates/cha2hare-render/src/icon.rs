@@ -1,6 +1,6 @@
-use crate::error::Error;
+use crate::error::{Error, Result};
 use cha2hare_core::layout::event::{Event, PlacedRun};
-use image::{RgbaImage, imageops};
+use image::{ImageReader, RgbaImage, imageops};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -11,17 +11,30 @@ pub struct IconSet {
 }
 
 impl IconSet {
-    /// why: 边长为0或图片缺失都只让这一项变空，缺表情不该让整段渲染失败。
-    pub fn load(entries: &[(String, PathBuf)], side: u32) -> Self {
+    /// why: 只有文件在场却解不开才算失败，缺图由调用方决定是否容忍，读到坏图必须报错。
+    pub fn load(entries: &[(String, PathBuf)], side: u32) -> Result<Self> {
         let side = side.max(1);
         let mut icons = BTreeMap::new();
         for (id, path) in entries {
             if icons.contains_key(id) {
                 continue;
             }
-            icons.insert(id.clone(), load_icon(path, side));
+            icons.insert(id.clone(), load_icon(path, side)?);
         }
-        Self { icons }
+        Ok(Self { icons })
+    }
+
+    /// why: 清单外的图源允许缺席，只把已有的装载进来，坏图仍旧报错。
+    pub fn load_optional(entries: &[(String, PathBuf)], side: u32) -> Result<Self> {
+        let side = side.max(1);
+        let mut icons = BTreeMap::new();
+        for (id, path) in entries {
+            if icons.contains_key(id) || !path.is_file() {
+                continue;
+            }
+            icons.insert(id.clone(), load_icon(path, side)?);
+        }
+        Ok(Self { icons })
     }
 
     /// why: 事件里出现的id未必都有图，取不到就跳过该run，其余run照常画。
@@ -54,30 +67,54 @@ impl IconSet {
     }
 }
 
-fn load_icon(path: &Path, side: u32) -> Option<RgbaImage> {
-    let image = image::open(path).ok()?.to_rgba8();
-    Some(imageops::resize(
+// why: 缓存文件名统一是`.img`，扩展名不能用来判断格式，必须按内容嗅探再解码。
+fn load_icon(path: &Path, side: u32) -> Result<Option<RgbaImage>> {
+    let reader = ImageReader::open(path).map_err(|err| Error::io(path, err))?;
+    let reader = reader
+        .with_guessed_format()
+        .map_err(|err| Error::io(path, err))?;
+    let image = match reader.decode() {
+        Ok(image) => image.to_rgba8(),
+        Err(err) => return Err(Error::image(path, err)),
+    };
+    Ok(Some(imageops::resize(
         &image,
         side,
         side,
         imageops::FilterType::Lanczos3,
-    ))
+    )))
 }
 
-/// why: 把id落成文件名时只保留安全字符，YouTube表情id带斜杠，直接当路径会逃出目录。
+/// why: 只保留安全字符会把不同id压成同一个名字，尾部补哈希才能既可读又不互相覆盖。
 pub fn safe_file_name(id: &str, extension: &str) -> String {
-    let mut name = String::with_capacity(id.len());
+    let mut readable = String::with_capacity(id.len());
     for ch in id.chars() {
         if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
-            name.push(ch);
+            readable.push(ch);
         } else {
-            name.push('_');
+            readable.push('_');
+        }
+        if readable.len() >= READABLE_LIMIT {
+            break;
         }
     }
-    if name.is_empty() {
-        name.push_str("emoji");
+    if readable.trim_matches('_').is_empty() {
+        readable = String::from("emoji");
     }
-    format!("{name}.{extension}")
+    format!("{readable}-{:08x}.{extension}", hash(id))
+}
+
+// why: 文件名要能一眼认出是哪张表情，可读部分留够长度，唯一性交给尾部的哈希。
+const READABLE_LIMIT: usize = 64;
+
+// why: 标准库没有稳定哈希算法，FNV-1a足够给文件名去重，且不引入依赖。
+fn hash(text: &str) -> u32 {
+    let mut value: u32 = 0x811c_9dc5;
+    for byte in text.as_bytes() {
+        value ^= u32::from(*byte);
+        value = value.wrapping_mul(0x0100_0193);
+    }
+    value
 }
 
 pub fn missing_dir(path: &Path) -> Error {
@@ -91,7 +128,7 @@ pub fn missing_dir(path: &Path) -> Error {
 mod tests {
     use super::{IconSet, safe_file_name};
     use cha2hare_core::layout::event::{Event, PlacedRun};
-    use image::{Rgba, RgbaImage};
+    use image::{ImageFormat, Rgba, RgbaImage};
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir =
@@ -144,34 +181,87 @@ mod tests {
         }
         let path = dir.join("ok.png");
         image.save(&path).unwrap();
-        let icons = IconSet::load(&[(String::from("ok"), path)], 43);
+        let icons = IconSet::load(&[(String::from("ok"), path)], 43).unwrap();
         let icon = icons.get("ok").expect("图标应当已载入");
         assert_eq!(icon.width(), 43);
         assert_eq!(icon.height(), 43);
     }
 
     #[test]
-    fn tolerates_missing_and_unknown_files() {
+    fn decodes_a_cache_file_whose_extension_is_not_an_image_format() {
+        let dir = scratch("sniff");
+        let mut image = RgbaImage::new(8, 8);
+        for (_, _, pixel) in image.enumerate_pixels_mut() {
+            *pixel = Rgba([10, 20, 30, 255]);
+        }
+        let path = dir.join("cached.img");
+        let mut bytes = Vec::new();
+        image
+            .write_to(&mut std::io::Cursor::new(&mut bytes), ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let icons = IconSet::load(&[(String::from("cached"), path)], 16).unwrap();
+        let icon = icons.get("cached").expect("扩展名不该决定能否解码");
+        assert_eq!(icon.width(), 16);
+    }
+
+    #[test]
+    fn optional_loading_skips_files_that_are_absent() {
         let dir = scratch("missing");
-        let icons = IconSet::load(
+        let icons = IconSet::load_optional(
             &[
                 (String::from("absent"), dir.join("absent.png")),
                 (String::from("other"), dir.join("other.png")),
             ],
             42,
-        );
-        assert_eq!(icons.len(), 2);
-        assert!(icons.get("absent").is_none());
+        )
+        .unwrap();
+        assert!(icons.is_empty());
         assert!(icons.get("unknown").is_none());
     }
 
     #[test]
+    fn reports_a_file_that_exists_but_cannot_be_decoded() {
+        let dir = scratch("corrupt");
+        let path = dir.join("broken.png");
+        std::fs::write(&path, b"not an image").unwrap();
+        let err = IconSet::load(&[(String::from("broken"), path)], 42).unwrap_err();
+        assert!(format!("{err}").contains("broken.png"), "{err}");
+    }
+
+    #[test]
     fn sanitizes_ids_into_plain_file_names() {
-        assert_eq!(safe_file_name("smile", "png"), "smile.png");
-        assert_eq!(
-            safe_file_name("UCtUPMdTy/TGoXaq3eHdqys8IP5YL0sQk", "webp"),
-            "UCtUPMdTy_TGoXaq3eHdqys8IP5YL0sQk.webp"
+        let name = safe_file_name("smile", "png");
+        assert!(name.starts_with("smile-"), "{name}");
+        assert!(name.ends_with(".png"), "{name}");
+        let slashed = safe_file_name("UCtUPMdTy/TGoXaq3eHdqys8IP5YL0sQk", "webp");
+        assert!(
+            slashed.contains("UCtUPMdTy_TGoXaq3eHdqys8IP5YL0sQk"),
+            "{slashed}"
         );
-        assert_eq!(safe_file_name("🫠", "png"), "_.png");
+        assert!(safe_file_name("🫠", "png").starts_with("emoji-"));
+    }
+
+    #[test]
+    fn keeps_distinct_ids_in_distinct_files() {
+        for (left, right) in [
+            ("🫠", "😀"),
+            ("a/b", "a_b"),
+            ("✨", "💤"),
+            ("x".repeat(200).as_str(), "y".repeat(200).as_str()),
+        ] {
+            assert_ne!(
+                safe_file_name(left, "png"),
+                safe_file_name(right, "png"),
+                "{left} 与 {right} 不该撞名"
+            );
+        }
+        assert_eq!(safe_file_name("same", "png"), safe_file_name("same", "png"));
+    }
+
+    #[test]
+    fn keeps_file_names_short_enough_for_a_directory_entry() {
+        let name = safe_file_name(&"a".repeat(300), "png");
+        assert!(name.chars().count() < 100, "{name}");
     }
 }

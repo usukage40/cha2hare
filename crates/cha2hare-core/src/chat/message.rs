@@ -1,10 +1,10 @@
 use crate::chat::run::Run;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// why: 字段对应外部导出的规范化JSONL，core只认这一种形态，其余转换由调用方完成。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ChatMessage {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
     pub at_ms: i64,
     #[serde(default)]

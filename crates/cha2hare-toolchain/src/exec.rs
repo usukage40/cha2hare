@@ -65,6 +65,16 @@ impl Pipe {
         Self::spawn(path, args, Stdio::piped(), Stdio::null())
     }
 
+    /// why: 抓取只关心成败与退出状态，输出一律置空，调用方靠轮询观察进展。
+    pub fn quiet(path: &Path, args: &[String]) -> Result<Self> {
+        Self::spawn(path, args, Stdio::null(), Stdio::null())
+    }
+
+    /// why: 长任务要在结束后才拿结果，中途据此决定是否继续轮询。
+    pub fn running(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(Some(_)) | Err(_))
+    }
+
     fn spawn(path: &Path, args: &[String], stdin: Stdio, stdout: Stdio) -> Result<Self> {
         let mut child = Command::new(path)
             .args(args)

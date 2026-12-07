@@ -1,168 +1,60 @@
 //! why: 用clap builder而非derive，derive宏会迫使主crate放宽lint。
-use cha2hare_core::config::Config;
-use cha2hare_render::Result;
-use cha2hare_render::pipeline::Job;
-use cha2hare_render::render::video::Progress;
-use cha2hare_toolchain::ffmpeg::encode::EncodeOptions;
+use cha2hare_backend::fetch::{self, Live, Pending, Request};
+use cha2hare_backend::{Error, Result};
+use cha2hare_toolchain::ytdlp::Options;
 use cha2hare_toolchain::{InstallPolicy, Spec, Tool, Toolchain};
 use clap::{Arg, ArgMatches, Command};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn command() -> Command {
     Command::new("cha2hare")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("把聊天记录渲染成视频弹幕")
+        .about("把直播聊天记录抓成本地弹幕文件")
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(
-            Command::new("render")
-                .about("渲染整段视频，或给定时刻时只渲染一帧")
-                .args(geometry_args().iter())
+            Command::new("chat")
+                .about("检查直播是否已结束，抓取聊天回放并转换为danmaku.jsonl")
                 .args(tool_args().iter())
-                .arg(path_arg("chats").help("聊天记录文件"))
-                .arg(optional_arg("emoji").help("表情清单，缺省不使用表情"))
-                .arg(path_arg("font").help("字体文件"))
-                .arg(path_arg("video").help("源视频"))
-                .arg(optional_arg("subtitle").help("字幕文件，给定后按片段烧录进画面"))
-                .arg(install_tools_arg())
-                .arg(path_arg("output").help("输出路径，整段渲染写 MP4，单帧渲染写 PNG"))
                 .arg(
-                    Arg::new("at")
-                        .long("at")
-                        .value_name("at")
-                        .value_parser(clap::value_parser!(f64))
-                        .conflicts_with_all(["start", "end"])
-                        .help("只渲染该时刻的一帧"),
+                    Arg::new("url")
+                        .value_name("url")
+                        .required(true)
+                        .help("直播回放地址"),
+                )
+                .arg(path_arg("output").help("输出的danmaku.jsonl路径"))
+                .arg(
+                    optional_arg("dir")
+                        .long("dir")
+                        .help("原始聊天记录与表情的存放目录，缺省取输出文件所在目录"),
                 )
                 .arg(
-                    Arg::new("start")
-                        .long("start")
-                        .value_name("SECONDS")
-                        .value_parser(clap::value_parser!(f64))
-                        .help("片段起点，缺省从 0 开始"),
+                    Arg::new("js-runtime")
+                        .long("js-runtime")
+                        .value_name("RUNTIME")
+                        .help("传给yt-dlp的--js-runtimes，如node或deno"),
                 )
+                .arg(optional_arg("cookies").help("yt-dlp的cookie文件，会员或私享直播需要"))
                 .arg(
-                    Arg::new("end")
-                        .long("end")
-                        .value_name("SECONDS")
-                        .value_parser(clap::value_parser!(f64))
-                        .help("片段终点，缺省到视频末尾"),
-                )
-                .arg(
-                    Arg::new("crf")
-                        .long("crf")
-                        .value_name("CRF")
-                        .default_value("18")
-                        .value_parser(clap::value_parser!(u32))
-                        .help("恒定质量参数"),
-                )
-                .arg(
-                    Arg::new("preset")
-                        .long("preset")
-                        .value_name("PRESET")
-                        .default_value("medium")
-                        .help("x264 预设"),
-                )
-                .arg(
-                    Arg::new("threads")
-                        .long("threads")
-                        .value_name("N")
-                        .default_value("6")
-                        .value_parser(clap::value_parser!(u32))
-                        .help("编码线程数"),
+                    Arg::new("check")
+                        .long("check")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("只打印直播状态与时长，不下载"),
                 )
                 .arg(
                     Arg::new("quiet")
                         .long("quiet")
                         .action(clap::ArgAction::SetTrue)
-                        .help("不打印进度"),
-                ),
-        )
-        .subcommand(
-            Command::new("layout")
-                .about("只做布局并导出事件表 JSON")
-                .args(geometry_args().iter())
-                .args(tool_args().iter())
-                .arg(path_arg("chats").help("聊天记录文件"))
-                .arg(optional_arg("emoji").help("表情清单，缺省不使用表情"))
-                .arg(path_arg("font").help("字体文件"))
-                .arg(path_arg("video").help("源视频，用于读取尺寸与帧率"))
-                .arg(path_arg("output").help("导出的 JSON 路径"))
-                .arg(install_tools_arg()),
-        )
-        .subcommand(
-            Command::new("tools")
-                .about("检查外部工具的可用性与安装清单")
-                .args(tool_args().iter())
-                .arg(
-                    Arg::new("check")
-                        .long("check")
-                        .action(clap::ArgAction::SetTrue)
-                        .help("打印每个工具的查找结果、版本与能力"),
-                )
-                .arg(
-                    Arg::new("platforms")
-                        .long("platforms")
-                        .action(clap::ArgAction::SetTrue)
-                        .help("列出安装表支持的平台"),
-                )
-                .arg(
-                    Arg::new("strict")
-                        .long("strict")
-                        .action(clap::ArgAction::SetTrue)
-                        .help("有工具缺失或版本不符时以失败退出"),
+                        .help("不打印下载进度"),
                 )
                 .arg(install_tools_arg()),
         )
-}
-
-fn geometry_args() -> Vec<Arg> {
-    vec![
-        ratio_arg(
-            "font-size",
-            cha2hare_core::config::FONT_SIZE_RATIO,
-            "字号占视频高度的比例",
-        ),
-        ratio_arg(
-            "lane-height",
-            cha2hare_core::config::LANE_HEIGHT_RATIO,
-            "轨道行高相对字号的倍数",
-        ),
-        ratio_arg(
-            "speed",
-            cha2hare_core::config::SPEED_RATIO,
-            "每秒速度占视频高度的比例",
-        ),
-        ratio_arg(
-            "top",
-            cha2hare_core::config::TOP_RATIO,
-            "弹幕区域与顶部的间距占视频高度的比例",
-        ),
-        ratio_arg(
-            "gap",
-            cha2hare_core::config::GAP_RATIO,
-            "同轨相邻弹幕的间距占视频高度的比例",
-        ),
-        ratio_arg(
-            "area",
-            cha2hare_core::config::AREA_RATIO,
-            "弹幕区域占视频高度的比例",
-        ),
-        ratio_arg(
-            "icon",
-            cha2hare_core::config::ICON_RATIO,
-            "表情边长相对字号的倍数",
-        ),
-    ]
 }
 
 fn tool_args() -> Vec<Arg> {
     vec![
-        Arg::new("ffmpeg")
-            .long("ffmpeg")
-            .value_name("PATH")
-            .value_parser(clap::value_parser!(PathBuf))
-            .help("ffmpeg 可执行文件路径，缺省先找托管目录再查 PATH；ffprobe 取同目录"),
+        optional_arg("yt-dlp").help("yt-dlp可执行文件路径，缺省先找托管目录再查PATH"),
+        optional_arg("ffmpeg").help("ffmpeg可执行文件路径，下载合并时交给yt-dlp"),
     ]
 }
 
@@ -189,152 +81,105 @@ fn optional_arg(name: &'static str) -> Arg {
         .value_parser(clap::value_parser!(PathBuf))
 }
 
-fn ratio_arg(name: &'static str, default: f64, help: &str) -> Arg {
-    Arg::new(name)
-        .long(name)
-        .value_name(name)
-        .value_parser(clap::value_parser!(f64))
-        .help(format!("{help}（默认 {default}）"))
-}
-
 pub fn run() -> Result<()> {
     let matches = command().get_matches();
     match matches.subcommand() {
-        Some(("render", args)) => run_render(args),
-        Some(("layout", args)) => run_layout(args),
-        Some(("tools", args)) => run_tools(args),
+        Some(("chat", args)) => run_chat(args),
         _ => Ok(()),
     }
 }
 
-fn run_render(args: &ArgMatches) -> Result<()> {
-    let job = Job {
-        chats: path(args, "chats"),
-        emoji_manifest: optional_path(args, "emoji"),
-        font: path(args, "font"),
-        video: path(args, "video"),
-        subtitle: optional_path(args, "subtitle"),
-        output: path(args, "output"),
-        config: config(args)?,
-        at: args.get_one::<f64>("at").copied(),
-        range: match (args.get_one::<f64>("start"), args.get_one::<f64>("end")) {
-            (None, None) => None,
-            (start, end) => Some((
-                start.copied().unwrap_or(0.0),
-                end.copied().unwrap_or(f64::INFINITY),
-            )),
-        },
-        encode: EncodeOptions {
-            crf: *args.get_one::<u32>("crf").unwrap_or(&18),
-            preset: args
-                .get_one::<String>("preset")
-                .cloned()
-                .unwrap_or_else(|| String::from("medium")),
-            threads: *args.get_one::<u32>("threads").unwrap_or(&6),
-            ..EncodeOptions::default()
-        },
-        tools: tools(args)?,
-    };
-    let outcome = if args.get_flag("quiet") {
-        job.run(&mut |_| {})?
-    } else {
-        job.run(&mut |progress: Progress| {
-            println!(
-                "  {} 帧 {:.1}s 渲染速度 {:.0} fps",
-                progress.frames, progress.seconds, progress.fps
-            );
-        })?
-    };
-    println!(
-        "完成：{} 条事件（丢弃 {}），{} 轨，{} 帧，{:.2}s → {}",
-        outcome.events,
-        outcome.dropped,
-        outcome.lanes,
-        outcome.frames,
-        outcome.seconds,
-        job.output.display()
-    );
-    Ok(())
-}
-
-fn run_tools(args: &ArgMatches) -> Result<()> {
-    let chain = if args.get_flag("install-tools") {
-        let (chain, installed) = cha2hare_toolchain::install::ensure(&spec(args), &mut report)?;
-        for entry in installed {
-            eprintln!(
-                "已安装 {} {} ({}): {}",
-                entry.tool,
-                entry.version,
-                entry.license,
-                entry.path.display()
-            );
-        }
-        chain
-    } else {
-        Toolchain::resolve(&spec(args))?
-    };
-    if args.get_flag("platforms") {
-        for target in cha2hare_toolchain::Target::SUPPORTED {
-            let slug = target.slug();
-            let state = if target == cha2hare_toolchain::Target::host() {
-                "当前"
-            } else {
-                ""
-            };
-            println!("{slug:<14}{state}");
-        }
+// why: 抓取是一次性的联网动作，先把工具与缓存解析好，再走判定、确认、下载三步。
+fn run_chat(args: &ArgMatches) -> Result<()> {
+    let url = args
+        .get_one::<String>("url")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let output = path(args, "output");
+    let dir = args
+        .get_one::<PathBuf>("dir")
+        .cloned()
+        .or_else(|| {
+            output
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    let options = options(args);
+    let tools = tools(args)?;
+    let pending = fetch::inspect(&tools, url, &options)?;
+    report_pending(&pending);
+    if args.get_flag("check") {
         return Ok(());
     }
-    println!("{}", cha2hare_toolchain::inventory::platform_line());
-    let statuses = cha2hare_toolchain::inventory::inspect(
-        &chain,
-        &cha2hare_toolchain::Requirement::for_subtitles(),
+    if !matches!(pending.live, Live::WasLive) {
+        return Err(Error::live(
+            pending.status(),
+            pending.live.complaint().to_owned(),
+        ));
+    }
+    let request = Request {
+        url: url.to_owned(),
+        output,
+        dir,
+        options,
+    };
+    let cache = fetch::cache();
+    let quiet = args.get_flag("quiet");
+    let harvest = fetch::harvest(
+        &tools,
+        &cache,
+        &fetch::http(),
+        &pending,
+        &request,
+        &mut |run| {
+            if !quiet {
+                eprint!("\r  已下载 {:>7} 字节", run.written());
+            }
+        },
     )?;
-    for status in &statuses {
-        println!("{}", status.line());
-        if let Some(note) = status.note.as_deref() {
-            println!("          └ {note}");
-        }
+    if !quiet {
+        eprintln!();
     }
-    if args.get_flag("strict") && statuses.iter().any(|status| status.note.is_some()) {
-        return Err(cha2hare_render::Error::Internal(String::from(
-            "外部工具自检未通过",
-        )));
-    }
+    println!("{}", summary(&harvest));
     Ok(())
 }
 
-fn run_layout(args: &ArgMatches) -> Result<()> {
-    let job = Job {
-        chats: path(args, "chats"),
-        emoji_manifest: optional_path(args, "emoji"),
-        font: path(args, "font"),
-        video: path(args, "video"),
-        subtitle: None,
-        output: path(args, "output"),
-        config: config(args)?,
-        at: None,
-        range: None,
-        encode: EncodeOptions::default(),
-        tools: tools(args)?,
-    };
-    let output = job.output.clone();
-    let report = job.dump_layout(&output)?;
+// why: 判定结果要先让人看见再决定是否下载，状态用原词，时长与尺寸能直接拿去渲染。
+fn report_pending(pending: &Pending) {
+    let video = &pending.video;
     println!(
-        "完成：{} 条事件（丢弃 {}），{} 轨 → {}",
-        report.events.len(),
-        report.dropped,
-        report.lanes,
-        output.display()
+        "直播状态 {}（{}）",
+        pending.status(),
+        pending.live.complaint()
     );
-    Ok(())
+    if !video.title.is_empty() {
+        println!("标题 {}", video.title);
+    }
+    if let Some(duration) = video.duration {
+        println!("时长 {duration:.1}s");
+    }
+    if let (Some(width), Some(height)) = (video.width, video.height) {
+        println!("分辨率 {width}x{height}");
+    }
+}
+
+// why: 一条结果行交代条数、表情数与落盘位置，脚本调用方不必再读文件。
+fn summary(harvest: &fetch::Harvest) -> String {
+    format!(
+        "完成：{} 条消息，{} 个表情 → {}",
+        harvest.messages,
+        harvest.icons,
+        harvest.danmaku.display()
+    )
 }
 
 // why: ffprobe跟着ffmpeg走，显式指定ffmpeg时按同目录推导，与安装表里的布局一致。
 fn tools(args: &ArgMatches) -> Result<Toolchain> {
     let spec = spec(args);
     if args.get_flag("install-tools") {
-        let (chain, installed) = cha2hare_toolchain::install::ensure(&spec, &mut report)?;
+        let (chain, installed) = cha2hare_toolchain::install::ensure(&spec, &mut |_| {})?;
         for entry in installed {
             eprintln!(
                 "已安装 {} {} ({}): {}",
@@ -351,6 +196,9 @@ fn tools(args: &ArgMatches) -> Result<Toolchain> {
 
 fn spec(args: &ArgMatches) -> Spec {
     let mut spec = Spec::default().with_policy(InstallPolicy::Never);
+    if let Some(path) = optional_path(args, "yt-dlp") {
+        spec = spec.with_override(Tool::YtDlp, &path);
+    }
     if let Some(path) = optional_path(args, "ffmpeg") {
         spec = spec.with_override(Tool::Ffmpeg, &path);
         if let Some(sibling) = path.parent().map(|dir| dir.join("ffprobe")) {
@@ -360,28 +208,12 @@ fn spec(args: &ArgMatches) -> Spec {
     spec
 }
 
-// why: 安装进度走stderr，stdout留给渲染结果与统计，管道调用方不必过滤。
-fn report(progress: cha2hare_toolchain::install::Progress) {
-    use cha2hare_toolchain::install::Progress;
-    match progress {
-        Progress::Downloading { received, total } => match total {
-            Some(total) if total > 0 => {
-                eprint!(
-                    "\r  下载 {:>5.1}%  {received}/{total} 字节",
-                    percent(received, total)
-                );
-            }
-            _ => eprint!("\r  下载 {received} 字节"),
-        },
-        Progress::Verifying => eprintln!("\r  校验"),
-        Progress::Extracting => eprintln!("  解包"),
-        Progress::Activating => eprintln!("  激活"),
-        Progress::Resolving => {}
+// why: 登录态与运行时对探测和下载都生效，只在一处解析，避免两趟用上不同参数。
+fn options(args: &ArgMatches) -> Options {
+    Options {
+        js_runtime: args.get_one::<String>("js-runtime").cloned(),
+        cookies: optional_path(args, "cookies"),
     }
-}
-
-fn percent(received: u64, total: u64) -> f64 {
-    received as f64 / total as f64 * 100.0
 }
 
 fn path(args: &ArgMatches, name: &str) -> PathBuf {
@@ -392,22 +224,109 @@ fn optional_path(args: &ArgMatches, name: &str) -> Option<PathBuf> {
     args.get_one::<PathBuf>(name).cloned()
 }
 
-fn config(args: &ArgMatches) -> Result<Config> {
-    let mut config = Config::default();
-    config.font_size_ratio = ratio(args, "font-size", cha2hare_core::config::FONT_SIZE_RATIO);
-    config.lane_height_ratio = ratio(
-        args,
-        "lane-height",
-        cha2hare_core::config::LANE_HEIGHT_RATIO,
-    );
-    config.speed_ratio = ratio(args, "speed", cha2hare_core::config::SPEED_RATIO);
-    config.top_ratio = ratio(args, "top", cha2hare_core::config::TOP_RATIO);
-    config.gap_ratio = ratio(args, "gap", cha2hare_core::config::GAP_RATIO);
-    config.area_ratio = ratio(args, "area", cha2hare_core::config::AREA_RATIO);
-    config.icon_ratio = ratio(args, "icon", cha2hare_core::config::ICON_RATIO);
-    Ok(config)
-}
+#[cfg(test)]
+mod tests {
+    use super::{command, options, spec};
+    use cha2hare_toolchain::{Tool, Version};
+    use std::path::PathBuf;
 
-fn ratio(args: &ArgMatches, name: &str, default: f64) -> f64 {
-    args.get_one::<f64>(name).copied().unwrap_or(default)
+    fn chat() -> clap::Command {
+        command()
+    }
+
+    #[test]
+    fn requires_the_live_url_and_an_output_path() {
+        let err = chat()
+            .try_get_matches_from(["cha2hare", "chat"])
+            .unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn accepts_the_url_and_an_output_path() {
+        let matches = chat()
+            .try_get_matches_from([
+                "cha2hare",
+                "chat",
+                "https://example.invalid/live",
+                "--output",
+                "danmaku.jsonl",
+            ])
+            .unwrap();
+        let (_, chat) = matches.subcommand().unwrap();
+        assert_eq!(
+            chat.get_one::<String>("url").map(String::as_str),
+            Some("https://example.invalid/live")
+        );
+        assert_eq!(
+            chat.get_one::<PathBuf>("output"),
+            Some(&PathBuf::from("danmaku.jsonl"))
+        );
+    }
+
+    #[test]
+    fn parses_the_network_options() {
+        let matches = chat()
+            .try_get_matches_from([
+                "cha2hare",
+                "chat",
+                "https://example.invalid/live",
+                "--output",
+                "danmaku.jsonl",
+                "--js-runtime",
+                "node",
+                "--cookies",
+                "/tmp/cookies.txt",
+            ])
+            .unwrap();
+        let (_, chat) = matches.subcommand().unwrap();
+        let options = options(chat);
+        assert_eq!(options.js_runtime.as_deref(), Some("node"));
+        assert_eq!(options.cookies, Some(PathBuf::from("/tmp/cookies.txt")));
+    }
+
+    #[test]
+    fn keeps_an_explicit_yt_dlp_path() {
+        let matches = chat()
+            .try_get_matches_from([
+                "cha2hare",
+                "chat",
+                "https://example.invalid/live",
+                "--output",
+                "danmaku.jsonl",
+                "--yt-dlp",
+                "/opt/bin/yt-dlp",
+            ])
+            .unwrap();
+        let (_, chat) = matches.subcommand().unwrap();
+        assert_eq!(
+            spec(chat).overrides.get(&Tool::YtDlp),
+            Some(&PathBuf::from("/opt/bin/yt-dlp"))
+        );
+    }
+
+    #[test]
+    fn check_flag_stops_before_downloading() {
+        let matches = chat()
+            .try_get_matches_from([
+                "cha2hare",
+                "chat",
+                "https://example.invalid/live",
+                "--output",
+                "danmaku.jsonl",
+                "--check",
+            ])
+            .unwrap();
+        let (_, chat) = matches.subcommand().unwrap();
+        assert!(chat.get_flag("check"));
+    }
+
+    #[test]
+    fn version_is_reported_for_the_binary() {
+        let version = Version::parse(env!("CARGO_PKG_VERSION")).expect("包版本应当可解析");
+        assert_eq!(
+            command().get_version().map(String::from),
+            Some(version.to_string())
+        );
+    }
 }

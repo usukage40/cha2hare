@@ -842,11 +842,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "cha2hare-cli"
+name = "cha2hare-backend"
 version = "0.1.0"
 dependencies = [
  "cha2hare-core",
  "cha2hare-render",
+ "cha2hare-toolchain",
+ "dirs",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "cha2hare-cli"
+version = "0.1.0"
+dependencies = [
+ "cha2hare-backend",
  "cha2hare-toolchain",
  "clap",
 ]
@@ -864,6 +876,7 @@ dependencies = [
 name = "cha2hare-gui"
 version = "0.1.0"
 dependencies = [
+ "cha2hare-backend",
  "gpui-ce",
  "gpui_ce_platform",
 ]
@@ -873,10 +886,8 @@ name = "cha2hare-render"
 version = "0.1.0"
 dependencies = [
  "cha2hare-core",
- "cha2hare-toolchain",
+ "fontdue",
  "image",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -938,7 +949,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3"
 dependencies = [
  "clap_builder",
- "clap_derive",
 ]
 
 [[package]]
@@ -951,18 +961,6 @@ dependencies = [
  "anstyle",
  "clap_lex",
  "strsim",
-]
-
-[[package]]
-name = "clap_derive"
-version = "4.6.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4c174f11f949b9ca8c60580925e282b9cbd5454750e506f08648b2038080cd7"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -1169,6 +1167,15 @@ dependencies = [
  "io-surface",
  "libc",
  "metal",
+]
+
+[[package]]
+name = "core_maths"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77745e017f5edba1a9c1d854f6f3a52dac8a12dd5af5d2f54aecf61e43d80d30"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -1805,6 +1812,16 @@ dependencies = [
  "memmap2",
  "slotmap",
  "tinyvec",
+]
+
+[[package]]
+name = "fontdue"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e796cb6894e6418daacea84b28dd4f98d3b32c74d5bb452ba1ecfbf5ad8e84ca"
+dependencies = [
+ "hashbrown 0.15.5",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -2597,6 +2614,8 @@ version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 dependencies = [
+ "allocator-api2",
+ "equivalent",
  "foldhash 0.1.5",
 ]
 
@@ -5920,6 +5939,9 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+dependencies = [
+ "core_maths",
+]
 
 [[package]]
 name = "typed-path"

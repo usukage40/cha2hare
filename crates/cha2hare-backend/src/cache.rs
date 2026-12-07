@@ -108,9 +108,18 @@ impl Cache {
         self.store(id, &bytes)
     }
 
-    /// why: 下载失败只该让这一张图缺席，不能牵连整段渲染，故提供不失败的版本。
-    pub fn ensure_quietly(&self, id: &str, url: &str, fetcher: &dyn Fetcher) -> Option<PathBuf> {
-        self.ensure(id, url, fetcher).ok()
+    /// why: 取图失败要把表情id报出去，只有URL时调用方无法定位是哪个表情缺了。
+    pub fn require(&self, id: &str, url: &str, fetcher: &dyn Fetcher) -> Result<PathBuf> {
+        self.ensure(id, url, fetcher).map_err(|err| match err {
+            Error::Emoji { detail, .. } => Error::Emoji {
+                id: id.to_owned(),
+                detail,
+            },
+            other => Error::Emoji {
+                id: id.to_owned(),
+                detail: other.to_string(),
+            },
+        })
     }
 }
 
@@ -252,13 +261,14 @@ mod tests {
     }
 
     #[test]
-    fn quiet_ensure_returns_none_instead_of_failing() {
-        let cache = scratch("quiet");
+    fn required_fetch_reports_the_emoji_id_not_the_url() {
+        let cache = scratch("required");
         let fake = Fake::broken();
-        assert!(
-            cache
-                .ensure_quietly("smile", "https://example.invalid/a.png", &fake)
-                .is_none()
-        );
+        let err = cache
+            .require("smile", "https://example.invalid/a.png", &fake)
+            .unwrap_err();
+        let text = format!("{err}");
+        assert!(text.contains("smile"), "{text}");
+        assert!(!text.contains("https://example.invalid/a.png"), "{text}");
     }
 }

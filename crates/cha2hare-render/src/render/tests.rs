@@ -134,7 +134,7 @@ fn emoji_with_icon_is_drawn() {
     let dir = icon_dir("emoji");
     let path = dir.join("smile.png");
     one_pixel_icon(&path);
-    let icons = IconSet::load(&[(String::from("smile"), path)], 44);
+    let icons = IconSet::load(&[(String::from("smile"), path)], 44).unwrap();
     let mut renderer = Renderer::new(face(), icons, &metrics());
     let event = emoji_event(0, 0.0, 2.0, 0, "smile");
     let mut frame = Frame::new(320, 180);

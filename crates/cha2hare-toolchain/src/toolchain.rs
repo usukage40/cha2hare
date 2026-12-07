@@ -6,7 +6,7 @@ use crate::version::Version;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// why: 缺工具时的处理方式要由调用方决定，CLI与GUI都不能替用户默默下载上百MB。
+/// why: 缺工具时的处理方式要由调用方决定，前端不能替用户默默下载上百MB。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPolicy {
     Never,

@@ -10,10 +10,9 @@ name = "cha2hare"
 path = "src/main.rs"
 
 [dependencies]
-cha2hare-core = { path = "../cha2hare-core" }
-cha2hare-render = { path = "../cha2hare-render" }
+cha2hare-backend = { path = "../cha2hare-backend", features = ["install"] }
 cha2hare-toolchain = { path = "../cha2hare-toolchain", features = ["install"] }
-clap = { version = "4", features = ["derive"] }
+clap = "4"
 
 [lints]
 workspace = true

@@ -57,7 +57,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound { tool } => {
-                write!(f, "找不到 {tool}，请指定路径或用 --install-tools 安装")
+                write!(f, "找不到 {tool}，请安装或指定它的路径")
             }
             Self::Unsupported { tool, target } => {
                 write!(f, "没有为 {target} 提供 {tool} 的安装包")

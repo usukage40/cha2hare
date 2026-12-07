@@ -319,7 +319,7 @@ impl Job {
         SegmentSubtitle::prepare(source, window.0, window.1).map(Some)
     }
 
-    // why: 清单登记过的id先查本地，直播回放带来的id再从缓存取，缺图就下载并落盘，全程不阻断渲染。
+    // why: 清单登记过的id先查本地，直播回放带来的id再从缓存取，取不到就报错，不留下缺图成片。
     fn load_icons(
         &self,
         input: &Input,
@@ -337,14 +337,12 @@ impl Job {
                 entries.push((id, path));
                 continue;
             }
-            let Some(url) = icons.get(&id) else {
-                continue;
-            };
-            if let Some(path) = self.cache.ensure_quietly(&id, url, self.fetch.as_ref()) {
+            if let Some(url) = icons.get(&id) {
+                let path = self.cache.require(&id, url, self.fetch.as_ref())?;
                 entries.push((id, path));
             }
         }
-        Ok(IconSet::load(&entries, side.round().max(1.0) as u32))
+        Ok(IconSet::load(&entries, side.round().max(1.0) as u32)?)
     }
 }
 

@@ -103,9 +103,9 @@ mod tests {
 
     #[test]
     fn keeps_the_reason_when_a_tool_fails() {
-        let report = ToolReport::from_status(&status(false, Some("请指定路径")));
+        let report = ToolReport::from_status(&status(false, Some("缺少编解码器")));
         assert_eq!(report.mark, Mark::Failed);
-        assert_eq!(report.detail, "请指定路径");
+        assert_eq!(report.detail, "缺少编解码器");
         assert!(!report.passed());
     }
 
@@ -126,7 +126,7 @@ mod tests {
             let report = check_with(&spec, &requirement, tool);
             assert_eq!(report.tool, tool);
             assert!(!report.passed());
-            assert!(report.detail.contains("未找到") || report.detail.contains("请指定路径"));
+            assert!(report.detail.contains("未安装") || report.detail.contains("未找到"));
         }
     }
 

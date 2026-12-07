@@ -81,7 +81,7 @@ pub fn inspect_tool(chain: &Toolchain, requirement: &Requirement, tool: Tool) ->
             origin: None,
             version: None,
             libass: None,
-            note: Some(String::from("请指定路径或用 --install-tools 安装")),
+            note: Some(String::from("未安装")),
         };
     };
     let mut status = Status {
@@ -108,7 +108,7 @@ pub fn inspect_tool(chain: &Toolchain, requirement: &Requirement, tool: Tool) ->
     status
 }
 
-/// why: 找得到且没有被能力或版本拦下才算通过，CLI与GUI共用同一条判据。
+/// why: 找得到且没有被能力或版本拦下才算通过，所有前端共用同一条判据。
 pub fn healthy(status: &Status) -> bool {
     status.found && status.note.is_none()
 }

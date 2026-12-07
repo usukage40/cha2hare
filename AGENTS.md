@@ -12,16 +12,28 @@ cargo test --workspace
 
 ## 分层
 
-- `cha2hare-core`：消息解析、文本度量、轨道布局。依赖只有 `fontdue`、`serde`、`serde_json`，不碰 `image`、`ffmpeg`、`clap`。
+- `cha2hare-core`：消息解析、文本度量、轨道布局。依赖只有 `fontdue`、`serde`、`serde_json`，不碰 `image`、`ffmpeg`。
 - `cha2hare-toolchain`：外部可执行文件的定位、探测、安装与调用，覆盖 ffmpeg、ffprobe、yt-dlp、node。只依赖 std 与 `dirs`/`serde`，不依赖 core 与 render。下载安装能力在 `install` feature 后面，默认关闭。
-- `cha2hare-render`：合成帧、`Job` 入口。依赖 core、toolchain 与 `image`，自己不再拼 ffmpeg 命令行。
-- `cha2hare-cli`：参数解析与 `main`。依赖 core、render、toolchain 与 `clap`。
-- `cha2hare-gui`：图形界面与 `main`。依赖 gpui，不碰 render 的 `image` 与 ffmpeg；界面要展示聊天数据时再加 core。gpui 固定到 git commit，拉取依赖需要网络。
+- `cha2hare-backend`：统一后端的唯一入口。源适配（本地 JSONL 与 YouTube 直播回放）、比例到像素的几何换算、任务编排、ASS 片段平移、进度与取消都在这里。依赖 core、render、toolchain 与 `serde`/`serde_json`，不碰 `image`。所有前端都只认这一层。
+- `cha2hare-render`：纯合成。帧缓冲、字形按需光栅化、精灵、图标缩放与混合。依赖 core 与 `image`、`fontdue`，不依赖 toolchain，不拼 ffmpeg 命令行，不做文件编排。
+- `cha2hare-cli`：命令行入口。依赖 backend、toolchain 与 `clap`，不碰 core、render 的 `image` 与 ffmpeg。
+- `cha2hare-gui`：图形界面与 `main`。依赖 gpui 与 backend，不碰 `image` 与 ffmpeg。gpui 固定到 git commit，拉取依赖需要网络。
 - `tools/comment_lint`：注释规范检查器，不算产品 crate。
 
-进度等副作用经回调外传，渲染层不直接写 stdout。
+进度等副作用经回调外传，渲染层不直接写 stdout。字形必须懒加载：加载字体只解析表结构，某个事件被激活时才补齐它用到的字符，禁止在加载字体时把所有字形光栅化一遍。
 
-工具查找顺序固定为：显式路径 → 托管目录（`<data>/cha2hare/tools/<tool>/.current` 指向的版本目录）→ `PATH`。托管目录可用 `CHA2HARE_TOOLS_DIR` 覆盖。安装是显式动作，只有传 `--install-tools` 才下载。
+抓取聊天回放是显式动作：先按 `live_status` 判定，只有 `was_live` 才下载，成品按 core 的 JSONL 形态落盘，表情清单与图标同目录存放。
+
+工具查找顺序固定为：显式路径 → 托管目录（`<data>/cha2hare/tools/<tool>/.current` 指向的版本目录）→ `PATH`。托管目录可用 `CHA2HARE_TOOLS_DIR` 覆盖。安装是显式动作，只有用户主动发起安装才下载。
+
+## 界面
+
+界面只承担功能与视觉信号，不写说明性文字。判断标准：删掉某个元素后功能依旧完整，就删掉它。
+
+- 不显示应用标题、版本号、技术栈标注，也不显示“检查中”“就绪”这类状态文案。
+- 文字只留两类：控件标签（按钮）与失败原因；失败原因只在红灯行出现，通过时不显示版本号。
+- 状态优先用颜色、圆点、间距、位置表达，能画出来就不写字。
+- 不使用空占位、灰色提示行、说明性小字来补齐版式。
 
 ## 注释
 

@@ -5,7 +5,7 @@ use crate::tool::Tool;
 use crate::version::Version;
 use std::path::{Path, PathBuf};
 
-/// why: 查找顺序决定装的版本与系统版本谁生效，集中在一处才能让CLI与GUI行为一致。
+/// why: 查找顺序决定装的版本与系统版本谁生效，集中在一处才能让所有前端行为一致。
 #[derive(Debug, Clone)]
 pub struct Locator {
     managed: Option<PathBuf>,

@@ -40,6 +40,11 @@ pub enum Error {
         start: f64,
         end: f64,
     },
+    /// why: 直播状态不满足抓取条件时用户要看到当前是什么状态，不能只说失败。
+    Live {
+        status: String,
+        detail: String,
+    },
     Cancelled,
     Internal(String),
 }
@@ -68,6 +73,7 @@ impl std::fmt::Display for Error {
                 f,
                 "片段区间 {start:.3}s..{end:.3}s 非法，要求 0 <= start < end"
             ),
+            Self::Live { status, detail } => write!(f, "直播状态 {status}: {detail}"),
             Self::Cancelled => f.write_str("任务已取消"),
             Self::Internal(message) => write!(f, "后端内部错误: {message}"),
         }
@@ -124,6 +130,57 @@ impl Error {
     pub fn cancelled() -> Self {
         Self::Cancelled
     }
+
+    pub fn live(status: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self::Live {
+            status: status.into(),
+            detail: detail.into(),
+        }
+    }
+
+    /// why: 脚本调用方要按类别分支，只靠stderr正则判断太脆，因此给每类失败一个稳定退出码。
+    pub fn code(&self) -> u8 {
+        match self {
+            Self::Usage(_) => 2,
+            Self::Live { .. } => 3,
+            Self::Tool(_) => 4,
+            Self::Io { .. } | Self::Source { .. } | Self::Json { .. } => 5,
+            Self::OutOfRange { .. } | Self::Range { .. } | Self::NoFrame { .. } => 6,
+            Self::Cancelled => 130,
+            Self::Core(_) | Self::Render(_) | Self::Emoji { .. } | Self::Internal(_) => 1,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn gives_documented_error_kinds_a_distinct_code() {
+        assert_eq!(Error::Usage(String::from("参数不对")).code(), 2);
+        assert_eq!(Error::live("is_live", "还没结束").code(), 3);
+        assert_eq!(
+            Error::Tool(cha2hare_toolchain::Error::not_found("ffmpeg")).code(),
+            4
+        );
+        assert_eq!(Error::cancelled().code(), 130);
+        assert_eq!(Error::Internal(String::from("x")).code(), 1);
+    }
+
+    #[test]
+    fn every_code_stays_in_the_exit_status_range() {
+        let errors = [
+            Error::Usage(String::from("x")),
+            Error::live("was_live", "x"),
+            Error::cancelled(),
+        ];
+        assert!(
+            errors
+                .iter()
+                .all(|error| error.code() > 0 && error.code() < 255)
+        );
+    }
+}
