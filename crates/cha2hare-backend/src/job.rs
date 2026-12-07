@@ -25,6 +25,9 @@ const SEEK_PREROLL: f64 = 2.0;
 
 const SEEK_MARGIN: f64 = 0.5;
 
+// why: `-ss` 按毫秒截断，帧间隔却常是16.67ms，落在帧中点会跳进下一帧；回退半帧确保取到目标帧。
+const SEEK_BACKOFF: f64 = 0.0005;
+
 /// why: 渲染几十秒的成片要能中途叫停，任务结构里带上开关，循环每帧问一次。
 pub struct Job {
     pub task: Task,
@@ -140,10 +143,11 @@ impl Job {
                 duration: prepared.info.duration,
             });
         }
+        let plan = Seek::plan(at, prepared.geometry.fps, prepared.info.duration);
         let geometry = prepared.geometry;
         let mut frame = blank(&prepared);
         if let Some(video) = input.source.video() {
-            self.decode_still(input, video, &geometry, &mut frame, at)?;
+            self.decode_still(input, video, &geometry, &mut frame, &plan)?;
         }
 
         let mut renderer = prepared.renderer();
@@ -151,11 +155,11 @@ impl Job {
             .report
             .events
             .iter()
-            .filter(|event| cha2hare_render::visible_at(event, at))
+            .filter(|event| cha2hare_render::visible_at(event, plan.at))
             .collect();
-        renderer.draw(&mut frame, at, &active)?;
+        renderer.draw(&mut frame, plan.at, &active)?;
         frame.save(output)?;
-        (progress)(Progress::Done { seconds: at });
+        (progress)(Progress::Done { seconds: plan.at });
         Ok(summary(&prepared, 1, 0.0))
     }
 
@@ -331,38 +335,34 @@ impl Job {
         )?)
     }
 
-    // why: 单帧要从时刻前几秒开始解码再丢帧，只按时刻定位会落在关键帧上，画面差出一些。
+    // why: 从目标帧前几秒起解码再跳过前面的帧，既能压住关键帧误差，又不让片尾时刻落在不存在的帧上。
     fn decode_still(
         &self,
         input: &Input,
         video: &Path,
         geometry: &Geometry,
         frame: &mut Frame,
-        at: f64,
+        plan: &Seek,
     ) -> Result<()> {
         let ffmpeg = self.tools.path(Tool::Ffmpeg)?;
-        let preroll = SEEK_PREROLL.min(at);
-        let burn = self.burn(input, (at - preroll, at + SEEK_MARGIN))?;
+        let burn = self.burn(input, (plan.start, plan.at + SEEK_MARGIN))?;
         let mut decoder = FramesIn::open(&DecodeRequest {
             ffmpeg,
             video,
-            start: at - preroll,
-            duration: preroll + SEEK_MARGIN,
+            start: plan.start,
+            duration: (plan.at - plan.start) + SEEK_MARGIN,
             width: geometry.width,
             height: geometry.height,
             fps: geometry.fps,
             subtitle: burn.as_ref().map(SegmentSubtitle::path),
         })?;
-        let skip = (preroll * geometry.fps).round() as usize;
-        let mut read = 0usize;
-        for _ in 0..skip {
+        for _ in 0..plan.skip {
             if !decoder.read_frame(frame.pixels_mut())? {
-                break;
+                return Err(Error::NoFrame { at: plan.at });
             }
-            read += 1;
         }
-        if read < skip || !decoder.read_frame(frame.pixels_mut())? {
-            return Err(Error::NoFrame { at });
+        if !decoder.read_frame(frame.pixels_mut())? {
+            return Err(Error::NoFrame { at: plan.at });
         }
         decoder.finish().ok();
         Ok(())
@@ -445,6 +445,30 @@ fn segment(range: Option<(f64, f64)>, duration: f64) -> Result<(f64, f64)> {
     Ok((start, end.min(duration)))
 }
 
+// why: 单帧取哪一帧由帧索引决定，按时间乘帧率算会把片尾时刻算到不存在的帧上。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Seek {
+    start: f64,
+    skip: usize,
+    at: f64,
+}
+
+impl Seek {
+    // why: 片尾时刻属于最后一段帧区间，取不到它的起点帧时就退回到最后一张真实存在的画面。
+    fn plan(at: f64, fps: f64, duration: f64) -> Self {
+        let last = ((duration * fps).ceil() - 1.0).max(0.0);
+        let target = (at * fps).floor().clamp(0.0, last);
+        let preroll = (SEEK_PREROLL.min(at) * fps).round();
+        let origin = (target - preroll).max(0.0);
+        let start = (origin / fps - SEEK_BACKOFF).max(0.0);
+        Self {
+            start,
+            skip: (target - origin) as usize,
+            at: target / fps,
+        }
+    }
+}
+
 fn summary(prepared: &Prepared, frames: usize, seconds: f64) -> Outcome {
     Outcome {
         events: prepared.report.events.len(),
@@ -452,5 +476,61 @@ fn summary(prepared: &Prepared, frames: usize, seconds: f64) -> Outcome {
         lanes: prepared.report.lanes,
         frames,
         seconds,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Seek;
+
+    #[test]
+    fn starts_a_preroll_before_the_target_frame() {
+        let plan = Seek::plan(15.0, 60.0, 30.0);
+        assert_eq!(plan.skip, 120);
+        assert!((plan.start - (13.0 - 0.0005)).abs() < 1e-9);
+        assert!((plan.at - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn clamps_the_target_to_the_last_existing_frame() {
+        let plan = Seek::plan(30.0, 60.0, 30.0);
+        assert!((plan.at - (1799.0 / 60.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn keeps_every_tail_instant_inside_the_last_frame() {
+        let last = 1799.0 / 60.0;
+        assert!((Seek::plan(29.983, 60.0, 30.0).at - 1798.0 / 60.0).abs() < 1e-9);
+        for at in [29.984, 29.99, 30.0] {
+            let plan = Seek::plan(at, 60.0, 30.0);
+            assert!((plan.at - last).abs() < 1e-9, "at={at}");
+        }
+    }
+
+    #[test]
+    fn backs_off_half_a_millisecond_so_the_seek_never_rounds_up() {
+        let plan = Seek::plan(12.5, 60.0, 30.0);
+        assert!(plan.start < 10.5);
+        assert!(plan.start > 10.499);
+    }
+
+    #[test]
+    fn skips_nothing_at_the_very_start() {
+        let plan = Seek::plan(0.0, 60.0, 30.0);
+        assert_eq!(plan.skip, 0);
+        assert!((plan.start).abs() < 1e-9);
+    }
+
+    #[test]
+    fn counts_the_preroll_in_frames_not_seconds() {
+        let plan = Seek::plan(1.0, 24.0, 10.0);
+        assert_eq!(plan.skip, 24);
+        assert!((plan.at - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn maps_a_sub_frame_instant_to_its_owning_frame() {
+        let plan = Seek::plan(12.5167, 60.0, 30.0);
+        assert!((plan.at - (751.0 / 60.0)).abs() < 1e-9);
     }
 }
