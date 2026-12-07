@@ -203,25 +203,6 @@ fn require_log(request: &ChatLog) -> Result<PathBuf> {
     ))
 }
 
-/// why: 站点可用性随版本变化，跑之前先确认这个yt-dlp认得当前命令行。
-pub fn supports(ytdlp: &Path, flag: &str) -> Result<bool> {
-    let args = vec![String::from("--help")];
-    let out = exec::capture(ytdlp, &args)?;
-    let help = out.into_message("yt-dlp")?;
-    Ok(help.contains(flag))
-}
-
-pub fn version(ytdlp: &Path) -> Result<crate::version::Version> {
-    crate::locate::version(ytdlp, crate::tool::Tool::YtDlp)
-}
-
-pub fn missing_runtime(runtime: &str) -> Error {
-    Error::Capability {
-        tool: String::from("yt-dlp"),
-        detail: format!("需要 {runtime} 才能解析 YouTube 的播放器脚本"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{ChatLog, Options, Video};

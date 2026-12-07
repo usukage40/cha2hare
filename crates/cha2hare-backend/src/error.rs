@@ -15,10 +15,6 @@ pub enum Error {
         source: io::Error,
     },
     Usage(String),
-    Source {
-        kind: &'static str,
-        detail: String,
-    },
     Emoji {
         id: String,
         detail: String,
@@ -57,7 +53,6 @@ impl std::fmt::Display for Error {
             Self::Tool(inner) => write!(f, "{inner}"),
             Self::Io { path, source } => write!(f, "读写 {} 失败: {source}", path.display()),
             Self::Usage(message) => f.write_str(message),
-            Self::Source { kind, detail } => write!(f, "{kind} 源无法解析: {detail}"),
             Self::Emoji { id, detail } => write!(f, "表情 {id} 无法取得: {detail}"),
             Self::Json { path, line, source } => {
                 write!(f, "解析 {} 第 {line} 行失败: {source}", path.display())
@@ -144,7 +139,7 @@ impl Error {
             Self::Usage(_) => 2,
             Self::Live { .. } => 3,
             Self::Tool(_) => 4,
-            Self::Io { .. } | Self::Source { .. } | Self::Json { .. } => 5,
+            Self::Io { .. } | Self::Json { .. } => 5,
             Self::OutOfRange { .. } | Self::Range { .. } | Self::NoFrame { .. } => 6,
             Self::Cancelled => 130,
             Self::Core(_) | Self::Render(_) | Self::Emoji { .. } | Self::Internal(_) => 1,

@@ -1,7 +1,7 @@
 //! why: 表情图标按需下载并落盘，缓存目录由调用方在启动时给定，渲染中途不再回头问用户路径。
 use crate::error::{Error, Result};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 // why: 单张表情图标正常不到100KB，给一个上限避免异常响应把整个缓存目录写满。
 const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -84,10 +84,6 @@ impl Cache {
             return Some(PathBuf::from(dir));
         }
         dirs::data_local_dir().map(|base| base.join("cha2hare").join("cache"))
-    }
-
-    pub fn root(&self) -> &Path {
-        &self.root
     }
 
     pub fn icons_dir(&self) -> PathBuf {

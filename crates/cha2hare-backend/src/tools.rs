@@ -29,14 +29,6 @@ pub struct ToolReport {
 }
 
 impl ToolReport {
-    pub fn pending(tool: Tool) -> Self {
-        Self {
-            tool,
-            mark: Mark::Pending,
-            detail: String::from("检查中"),
-        }
-    }
-
     /// why: 只有既找到又能跑出版本的工具才算通过，缺能力时`note`里已写明原因。
     pub fn from_status(status: &Status) -> Self {
         let mark = if inventory::healthy(status) {

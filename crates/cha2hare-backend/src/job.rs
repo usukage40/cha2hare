@@ -114,12 +114,6 @@ impl Job {
         }
     }
 
-    /// why: 测试与离线场景要把取图换成假实现，避免整条链路依赖网络。
-    pub fn with_fetcher(mut self, fetch: Box<dyn Fetcher + Send + Sync>) -> Self {
-        self.fetch = fetch;
-        self
-    }
-
     pub fn run(&self, progress: &mut dyn FnMut(Progress)) -> Result<Outcome> {
         match &self.task {
             Task::Still { input, output, at } => self.still(input, output, *at, progress),

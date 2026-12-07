@@ -30,13 +30,6 @@ impl Kind {
         }
         Self::Local
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Local => "本地聊天记录",
-            Self::LiveChat => "YouTube直播回放",
-        }
-    }
 }
 
 /// why: 直播回放的emoji只带id，图标地址在解析时旁挂出来，取图交给缓存层。
@@ -88,12 +81,6 @@ mod tests {
     fn ignores_leading_blank_lines_when_detecting() {
         let text = "\n\n{\"replayChatItemAction\":{\"actions\":[]}}\n";
         assert_eq!(Kind::detect(text), Kind::LiveChat);
-    }
-
-    #[test]
-    fn labels_each_source_in_chinese() {
-        assert_eq!(Kind::Local.label(), "本地聊天记录");
-        assert_eq!(Kind::LiveChat.label(), "YouTube直播回放");
     }
 
     #[test]

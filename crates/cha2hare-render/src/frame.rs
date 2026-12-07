@@ -47,30 +47,6 @@ impl Frame {
         }
     }
 
-    pub fn from_rgb(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self> {
-        Self::from_pixels(width, height, Format::Rgb24, pixels)
-    }
-
-    pub fn from_rgba(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self> {
-        Self::from_pixels(width, height, Format::Rgba32, pixels)
-    }
-
-    fn from_pixels(width: u32, height: u32, format: Format, pixels: Vec<u8>) -> Result<Self> {
-        let expected = width as usize * height as usize * format.channels();
-        if pixels.len() != expected {
-            return Err(Error::FrameBuffer {
-                expected,
-                actual: pixels.len(),
-            });
-        }
-        Ok(Self {
-            width,
-            height,
-            format,
-            pixels,
-        })
-    }
-
     pub fn width(&self) -> u32 {
         self.width
     }
@@ -89,10 +65,6 @@ impl Frame {
 
     pub fn pixels_mut(&mut self) -> &mut [u8] {
         &mut self.pixels
-    }
-
-    pub fn into_pixels(self) -> Vec<u8> {
-        self.pixels
     }
 
     pub fn as_rgb_image(&self) -> Result<image::RgbImage> {
@@ -133,26 +105,6 @@ mod tests {
         assert_eq!(frame.format(), Format::Rgba32);
         assert_eq!(frame.pixels().len(), 2 * 2 * 4);
         assert!(frame.pixels().iter().all(|&byte| byte == 0));
-    }
-
-    #[test]
-    fn rejects_pixel_buffer_of_wrong_size() {
-        let err = Frame::from_rgb(2, 2, vec![0; 11]).unwrap_err();
-        assert!(format!("{err}").contains("帧缓冲"));
-        assert!(Frame::from_rgba(2, 2, vec![0; 15]).is_err());
-    }
-
-    #[test]
-    fn accepts_pixel_buffer_of_exact_size() {
-        let frame = Frame::from_rgb(2, 2, vec![7; 12]).unwrap();
-        assert_eq!(frame.width(), 2);
-        assert_eq!(frame.height(), 2);
-        assert!(frame.pixels().iter().all(|&byte| byte == 7));
-        assert_eq!(Frame::from_rgba(1, 1, vec![9; 4]).unwrap(), {
-            let mut frame = Frame::alpha(1, 1);
-            frame.pixels_mut().fill(9);
-            frame
-        });
     }
 
     #[test]

@@ -18,10 +18,6 @@ pub enum Progress {
         seconds: f64,
         fps: f64,
     },
-    Encoding {
-        frames: usize,
-        total: usize,
-    },
     Done {
         seconds: f64,
     },
@@ -34,9 +30,7 @@ impl Progress {
                 received,
                 total: Some(total),
             } if total > 0 => Some(received as f64 / total as f64),
-            Self::Rendering { frames, total, .. } | Self::Encoding { frames, total }
-                if total > 0 =>
-            {
+            Self::Rendering { frames, total, .. } if total > 0 => {
                 Some(frames as f64 / total as f64)
             }
             Self::Done { .. } => Some(1.0),
@@ -50,7 +44,6 @@ impl Progress {
             Self::Probing => "探测",
             Self::Layout { .. } => "布局",
             Self::Rendering { .. } => "渲染",
-            Self::Encoding { .. } => "编码",
             Self::Done { .. } => "完成",
         }
     }
@@ -109,9 +102,11 @@ mod tests {
 
     #[test]
     fn treats_zero_total_as_unknown() {
-        let progress = Progress::Encoding {
+        let progress = Progress::Rendering {
             frames: 0,
             total: 0,
+            seconds: 0.0,
+            fps: 0.0,
         };
         assert_eq!(progress.fraction(), None);
     }

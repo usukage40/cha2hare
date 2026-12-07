@@ -1,7 +1,6 @@
 use crate::capability::{Capability, Requirement};
 use crate::error::Result;
 use crate::locate::Origin;
-use crate::target::Target;
 use crate::tool::Tool;
 use crate::toolchain::Toolchain;
 
@@ -20,33 +19,6 @@ pub struct Status {
 impl Status {
     pub fn ok(&self) -> bool {
         self.found
-    }
-
-    pub fn origin_label(&self) -> &'static str {
-        match self.origin {
-            Some(Origin::Explicit) => "指定",
-            Some(Origin::Managed) => "托管",
-            Some(Origin::SearchPath) => "PATH",
-            None => "-",
-        }
-    }
-
-    pub fn place(&self) -> String {
-        self.path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| String::from("-"))
-    }
-
-    /// why: 全角冒号后的中文说明直接拼在固定宽度列里会错位，格式化放到一处才算得准。
-    pub fn line(&self) -> String {
-        format!(
-            "  {:<8}{:<22}{:<6}{}",
-            self.tool.name(),
-            self.summary(),
-            self.origin_label(),
-            self.place()
-        )
     }
 
     pub fn summary(&self) -> String {
@@ -124,16 +96,6 @@ fn one_line(text: &str) -> String {
         return format!("{cut}…");
     }
     trimmed.to_owned()
-}
-
-/// why: 自检要同时说清本机是什么平台、哪些平台能装，否则用户分不清是没装还是装不了。
-pub fn platform_line() -> String {
-    let host = Target::host().slug();
-    let supported: Vec<String> = Target::SUPPORTED
-        .iter()
-        .map(|target| target.slug())
-        .collect();
-    format!("当前平台 {host}；受支持 {}", supported.join(" "))
 }
 
 #[cfg(test)]

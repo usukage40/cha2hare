@@ -24,19 +24,6 @@ impl IconSet {
         Ok(Self { icons })
     }
 
-    /// why: 清单外的图源允许缺席，只把已有的装载进来，坏图仍旧报错。
-    pub fn load_optional(entries: &[(String, PathBuf)], side: u32) -> Result<Self> {
-        let side = side.max(1);
-        let mut icons = BTreeMap::new();
-        for (id, path) in entries {
-            if icons.contains_key(id) || !path.is_file() {
-                continue;
-            }
-            icons.insert(id.clone(), load_icon(path, side)?);
-        }
-        Ok(Self { icons })
-    }
-
     /// why: 事件里出现的id未必都有图，取不到就跳过该run，其余run照常画。
     pub fn get(&self, id: &str) -> Option<&RgbaImage> {
         self.icons.get(id).and_then(Option::as_ref)
@@ -115,13 +102,6 @@ fn hash(text: &str) -> u32 {
         value = value.wrapping_mul(0x0100_0193);
     }
     value
-}
-
-pub fn missing_dir(path: &Path) -> Error {
-    Error::io(
-        path,
-        std::io::Error::new(std::io::ErrorKind::NotFound, "表情目录不存在"),
-    )
 }
 
 #[cfg(test)]
@@ -203,21 +183,6 @@ mod tests {
         let icons = IconSet::load(&[(String::from("cached"), path)], 16).unwrap();
         let icon = icons.get("cached").expect("扩展名不该决定能否解码");
         assert_eq!(icon.width(), 16);
-    }
-
-    #[test]
-    fn optional_loading_skips_files_that_are_absent() {
-        let dir = scratch("missing");
-        let icons = IconSet::load_optional(
-            &[
-                (String::from("absent"), dir.join("absent.png")),
-                (String::from("other"), dir.join("other.png")),
-            ],
-            42,
-        )
-        .unwrap();
-        assert!(icons.is_empty());
-        assert!(icons.get("unknown").is_none());
     }
 
     #[test]

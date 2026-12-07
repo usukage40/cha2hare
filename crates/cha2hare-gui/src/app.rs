@@ -1,11 +1,9 @@
 //! why: 启动界面逐工具给红绿灯，检查与安装都在后台执行，界面只持有一份可重绘的快照。
-use cha2hare_backend::Cache;
 use cha2hare_backend::tools::{self, InstallEvent, InstallPhase, Mark, Tool, ToolReport};
 use gpui::{
     AnyElement, Bounds, Context, QuitMode, Render, Rgba, Task, TitlebarOptions, Window,
     WindowBounds, WindowOptions, colors::Colors, div, prelude::*, px, rgb, rgba, size,
 };
-use std::path::PathBuf;
 use std::time::Duration;
 
 const WINDOW_WIDTH: f32 = 960.0;
@@ -76,7 +74,6 @@ enum Busy {
 }
 
 pub struct Cha2HareApp {
-    cache: Cache,
     rows: Vec<Row>,
     busy: Busy,
     check_task: Option<Task<()>>,
@@ -85,28 +82,18 @@ pub struct Cha2HareApp {
 
 impl Default for Cha2HareApp {
     fn default() -> Self {
-        Self::with_cache_root(Cache::default_root().unwrap_or_else(|| PathBuf::from(".")))
-    }
-}
-
-impl Cha2HareApp {
-    /// why: 缓存目录由启动参数指定，界面只把它原样交给backend，自己不参与下载判定。
-    pub fn with_cache_root(root: impl Into<PathBuf>) -> Self {
         Self {
-            cache: Cache::new(root),
             rows: Tool::ALL.into_iter().map(Row::new).collect(),
             busy: Busy::Idle,
             check_task: None,
             install_task: None,
         }
     }
+}
 
+impl Cha2HareApp {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn cache(&self) -> &Cache {
-        &self.cache
     }
 
     pub fn rows(&self) -> &[Row] {

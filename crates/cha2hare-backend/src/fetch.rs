@@ -2,7 +2,7 @@
 use crate::cache::{Cache, Fetcher, Http};
 use crate::error::{Error, Result};
 use crate::source;
-use cha2hare_toolchain::{ChatLog, ChatRun, Options, Spec, Tool, Toolchain, Video};
+use cha2hare_toolchain::{ChatLog, ChatRun, Options, Tool, Toolchain, Video};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -207,11 +207,6 @@ fn extension(bytes: &[u8]) -> &'static str {
         .find(|(signature, _)| bytes.starts_with(signature))
         .map(|(_, extension)| *extension)
         .unwrap_or("img")
-}
-
-/// why: 工具链判定与缓存目录在入口处只解析一次，抓取与渲染共用同一份结果。
-pub fn tools(spec: &Spec) -> Result<Toolchain> {
-    Ok(Toolchain::resolve(spec)?)
 }
 
 /// why: 缓存根缺省落在用户数据目录，测试与便携场景可以整体挪走。

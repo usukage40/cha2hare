@@ -40,10 +40,6 @@ impl Locator {
         self
     }
 
-    pub fn managed_root(&self) -> Option<&Path> {
-        self.managed.as_deref()
-    }
-
     pub fn uses_process_path(&self) -> bool {
         self.path.is_some()
     }

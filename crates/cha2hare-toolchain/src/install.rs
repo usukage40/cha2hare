@@ -10,10 +10,9 @@ pub use progress::Progress;
 
 use crate::capability::{Capability, Requirement};
 use crate::error::Result;
-use crate::locate::write_current;
+use crate::locate::{self, write_current};
 use crate::tool::Tool;
-use crate::toolchain::{Spec, ToolPath, Toolchain};
-use crate::{Origin, locate};
+use crate::toolchain::{Spec, Toolchain};
 use manifest::Resolution;
 use std::path::PathBuf;
 
@@ -26,14 +25,6 @@ pub struct Installed {
     pub license: &'static str,
     /// why: 退回内置表说明装的是钉死的旧版，调用方要据此提示而不是当成装到了最新版。
     pub upstream: bool,
-}
-
-/// why: 只有缺工具且策略允许时才下载，两个条件分开判断，避免覆盖用户指定的路径。
-pub fn ensure(
-    spec: &Spec,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<(Toolchain, Vec<Installed>)> {
-    ensure_with(spec, &Requirement::default(), progress)
 }
 
 /// why: 过旧的托管版本要能靠重装换掉，只看有没有装过会让`--install-tools`升不动版本。
@@ -119,9 +110,4 @@ fn install_entry(
     })();
     layout::cleanup(&staging);
     result
-}
-
-/// why: 安装完成后的路径要能被同一进程后续调用直接用上，不必再走一次查找。
-pub fn into_tool_path(installed: &Installed) -> ToolPath {
-    ToolPath::new(installed.path.clone(), Origin::Managed)
 }

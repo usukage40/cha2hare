@@ -33,14 +33,6 @@ impl MediaInfo {
             .map_err(|err| Error::Probe(format!("无法解析 ffprobe 输出: {err}")))?;
         report.into_info(fps)
     }
-
-    pub fn duration_or(self, fallback: f64) -> f64 {
-        if self.duration > 0.0 {
-            self.duration
-        } else {
-            fallback
-        }
-    }
 }
 
 fn parse_rate(text: &str) -> Option<f64> {

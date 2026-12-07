@@ -14,10 +14,6 @@ pub enum Error {
         path: PathBuf,
         source: image::ImageError,
     },
-    FrameBuffer {
-        expected: usize,
-        actual: usize,
-    },
     Internal(String),
 }
 
@@ -27,9 +23,6 @@ impl std::fmt::Display for Error {
             Self::Core(inner) => write!(f, "{inner}"),
             Self::Io { path, source } => write!(f, "读写 {} 失败: {source}", path.display()),
             Self::Image { path, source } => write!(f, "读写图片 {} 失败: {source}", path.display()),
-            Self::FrameBuffer { expected, actual } => {
-                write!(f, "帧缓冲 {actual} 字节与画面 {expected} 字节不一致")
-            }
             Self::Internal(message) => write!(f, "渲染内部错误: {message}"),
         }
     }

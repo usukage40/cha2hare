@@ -68,21 +68,6 @@ impl Font {
         pen
     }
 
-    pub fn for_each_position(&self, text: &str, mut visit: impl FnMut(char, f32)) {
-        let face = self.face();
-        let scale = self.scale(&face);
-        let mut pen = 0.0;
-        let mut prev: Option<char> = None;
-        for ch in text.chars() {
-            if let Some(left) = prev {
-                pen += kern_between(&face, scale, left, ch);
-            }
-            visit(ch, pen);
-            pen += advance_of(&face, scale, ch);
-            prev = Some(ch);
-        }
-    }
-
     fn scale(&self, face: &Face<'_>) -> f32 {
         self.px / f32::from(face.units_per_em())
     }

@@ -59,14 +59,6 @@ impl Catalog {
         }
         None
     }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,7 +90,6 @@ mod tests {
     #[test]
     fn reads_items_and_drops_incomplete_entries() {
         let catalog = Catalog::load(&fixture("emoji.json")).unwrap();
-        assert_eq!(catalog.len(), 2);
         assert_eq!(catalog.icon("笑"), Some("smile.png"));
         assert_eq!(catalog.icon(""), None);
     }

@@ -1,4 +1,3 @@
-use crate::frame::Frame;
 use crate::icon::IconSet;
 use crate::render::Renderer;
 use crate::text::Face;
@@ -99,9 +98,4 @@ pub fn one_pixel_icon(path: &Path) {
         *pixel = image::Rgba([200, 100, 50, 255]);
     }
     image.save(path).expect("图标应当可写");
-}
-
-#[allow(dead_code, reason = "部分测试只用Frame本身")]
-pub fn blank_frame(width: u32, height: u32) -> Frame {
-    Frame::new(width, height)
 }

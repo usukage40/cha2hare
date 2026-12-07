@@ -23,30 +23,6 @@ pub struct Target {
 }
 
 impl Target {
-    /// why: 受支持平台是安装表与自检共同的契约，写在一处才不会一边加平台一边漏测。
-    pub const SUPPORTED: [Self; 5] = [
-        Self {
-            os: Os::MacOs,
-            arch: Arch::Arm64,
-        },
-        Self {
-            os: Os::MacOs,
-            arch: Arch::X64,
-        },
-        Self {
-            os: Os::Linux,
-            arch: Arch::X64,
-        },
-        Self {
-            os: Os::Linux,
-            arch: Arch::Arm64,
-        },
-        Self {
-            os: Os::Windows,
-            arch: Arch::X64,
-        },
-    ];
-
     pub const fn host() -> Self {
         Self {
             os: Os::host(),

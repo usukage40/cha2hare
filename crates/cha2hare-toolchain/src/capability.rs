@@ -98,16 +98,6 @@ pub fn has_libass(path: &Path) -> Result<bool> {
     }))
 }
 
-pub fn libass_missing(path: &Path) -> Error {
-    Error::Capability {
-        tool: String::from("ffmpeg"),
-        detail: format!(
-            "{} 没有编译 libass，无法烧录字幕；请换用带 --enable-libass 的 ffmpeg",
-            path.display()
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Capability, Requirement};
