@@ -3,14 +3,12 @@ name = "cha2hare-render"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "把布局结果合成到视频帧，解码与编码交给工具链"
+description = "把布局结果合成到帧缓冲，字形按需光栅化，不碰解码与编码"
 
 [dependencies]
 cha2hare-core = { path = "../cha2hare-core" }
-cha2hare-toolchain = { path = "../cha2hare-toolchain" }
+fontdue = "0.9"
 image = "0.25"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 
 [lints]
 workspace = true

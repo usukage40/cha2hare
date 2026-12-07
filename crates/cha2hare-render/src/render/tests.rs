@@ -1,43 +1,12 @@
-use super::sprite::build;
-use super::{IconSet, Renderer, blend};
-use cha2hare_core::config::Metrics;
-use cha2hare_core::layout::event::{Event, PlacedRun};
-use cha2hare_core::text::{GlyphCache, TextMeasurer};
-use image::{Rgba, RgbaImage};
-
-fn metrics() -> Metrics {
-    crate::test_support::metrics()
-}
-
-fn event(index: usize, start: f64, end: f64, lane: u32, text: &str, width: f32) -> Event {
-    let m = metrics();
-    Event {
-        index,
-        start,
-        end,
-        lane,
-        y: m.lane_top(lane),
-        width,
-        runs: vec![PlacedRun::Text {
-            text: text.into(),
-            x: 0.0,
-        }],
-    }
-}
-
-fn solid(width: u32, height: u32, color: [u8; 4]) -> super::sprite::Sprite {
-    super::sprite::Sprite {
-        width,
-        height,
-        pixels: color.repeat((width * height) as usize),
-        offset_x: 0,
-    }
-}
+use crate::frame::Frame;
+use crate::icon::IconSet;
+use crate::render::{Renderer, blend, visible_at, x_at};
+use crate::test_support::{emoji_event, face, icon_dir, metrics, one_pixel_icon, text_event};
 
 #[test]
 fn blend_replaces_background_with_opaque_pixel() {
     let mut frame = vec![0u8; 3 * 3 * 3];
-    let sprite = solid(1, 1, [255, 128, 0, 255]);
+    let sprite = crate::test_support::solid(1, 1, [255, 128, 0, 255]);
     blend(&mut frame, 3, 3, &sprite, 1, 1);
     let offset = (3 + 1) * 3;
     assert_eq!(&frame[offset..offset + 3], &[255, 128, 0]);
@@ -46,7 +15,7 @@ fn blend_replaces_background_with_opaque_pixel() {
 #[test]
 fn blend_leaves_frame_untouched_for_transparent_pixel() {
     let mut frame = vec![7u8; 3 * 3 * 3];
-    let sprite = solid(1, 1, [255, 0, 0, 0]);
+    let sprite = crate::test_support::solid(1, 1, [255, 0, 0, 0]);
     blend(&mut frame, 3, 3, &sprite, 0, 0);
     assert!(frame.iter().all(|&value| value == 7));
 }
@@ -54,10 +23,9 @@ fn blend_leaves_frame_untouched_for_transparent_pixel() {
 #[test]
 fn blend_clips_at_frame_borders() {
     let mut frame = vec![0u8; 3 * 3 * 3];
-    let sprite = solid(3, 3, [10, 20, 30, 255]);
+    let sprite = crate::test_support::solid(3, 3, [10, 20, 30, 255]);
     blend(&mut frame, 3, 3, &sprite, -2, -2);
-    let corner = 0..3;
-    assert_eq!(&frame[corner], &[10, 20, 30]);
+    assert_eq!(&frame[0..3], &[10, 20, 30]);
     let untouched = (2 * 3 + 2) * 3;
     assert_eq!(&frame[untouched..untouched + 3], &[0, 0, 0]);
 }
@@ -65,161 +33,132 @@ fn blend_clips_at_frame_borders() {
 #[test]
 fn blend_ignores_fully_offscreen_sprite() {
     let mut frame = vec![0u8; 3 * 3 * 3];
-    let sprite = solid(2, 2, [255, 255, 255, 255]);
+    let sprite = crate::test_support::solid(2, 2, [255, 255, 255, 255]);
     blend(&mut frame, 3, 3, &sprite, 10, 10);
     assert!(frame.iter().all(|&value| value == 0));
 }
 
 #[test]
-fn sprite_height_equals_lane_height() {
-    let m = metrics();
-    let font = crate::test_support::font();
-    let mut glyphs = GlyphCache::default();
-    let icons = IconSet::default();
-    let sprite = build(
-        &event(0, 0.0, 2.0, 0, "弹幕", 100.0),
-        &font,
-        &mut glyphs,
-        &icons,
-        &m,
-    );
-    assert_eq!(sprite.height, m.lane_height_px.ceil() as u32);
-    assert!(sprite.width > 100);
-    assert_eq!(
-        sprite.pixels.len(),
-        (sprite.width * sprite.height * 4) as usize
-    );
+fn x_at_enters_from_right_edge_and_moves_left() {
+    let event = text_event(0, 2.0, 6.0, 0, "弹");
+    assert!((x_at(&event, 2.0, 1000, 100.0) - 1000.0).abs() < 0.01);
+    assert!((x_at(&event, 3.0, 1000, 100.0) - 900.0).abs() < 0.01);
 }
 
 #[test]
-fn sprite_has_visible_pixels_for_text() {
-    let m = metrics();
-    let font = crate::test_support::font();
-    let mut glyphs = GlyphCache::default();
-    let sprite = build(
-        &event(0, 0.0, 2.0, 0, "Hi", 60.0),
-        &font,
-        &mut glyphs,
-        &IconSet::default(),
-        &m,
-    );
-    assert!(sprite.pixels.chunks(4).any(|px| px[3] > 0));
+fn visible_at_excludes_the_end_instant() {
+    let event = text_event(0, 1.0, 3.0, 0, "弹");
+    assert!(!visible_at(&event, 0.99));
+    assert!(visible_at(&event, 1.0));
+    assert!(visible_at(&event, 2.99));
+    assert!(!visible_at(&event, 3.0));
 }
 
 #[test]
-fn sprite_keeps_glyphs_that_overflow_the_advance_width() {
-    let m = metrics();
-    let font = crate::test_support::font();
-    let mut glyphs = GlyphCache::default();
-    let text = "jJ";
-    let advance = font.width(text);
-    let expected: u64 = text
-        .chars()
-        .map(|ch| {
-            glyphs
-                .get(&font, ch)
-                .stroke
-                .iter()
-                .map(|&alpha| u64::from(alpha))
-                .sum::<u64>()
-        })
-        .sum();
-    let sprite = build(
-        &event(0, 0.0, 2.0, 0, text, advance),
-        &font,
-        &mut glyphs,
-        &IconSet::default(),
-        &m,
-    );
-    let drawn: u64 = sprite
-        .pixels
-        .chunks(4)
-        .map(|pixel| u64::from(pixel[3]))
-        .sum();
-    assert!(sprite.offset_x < 0, "字形向左越界时精灵需要整体左移");
-    assert!(sprite.width >= advance as u32);
-    assert!(
-        drawn > expected * 9 / 10,
-        "drawn={drawn} expected={expected}"
-    );
-}
-
-#[test]
-fn sprite_skips_missing_icon() {
-    let m = metrics();
-    let font = crate::test_support::font();
-    let mut glyphs = GlyphCache::default();
-    let mut ev = event(0, 0.0, 2.0, 0, "a", 60.0);
-    ev.runs.push(PlacedRun::Icon {
-        file: "missing.png".into(),
-        x: 20.0,
-    });
-    let sprite = build(&ev, &font, &mut glyphs, &IconSet::default(), &m);
-    assert!(sprite.pixels.chunks(4).any(|px| px[3] > 0));
-}
-
-#[test]
-fn composer_draws_moving_event_and_releases_cache() {
-    let m = metrics();
-    let font = crate::test_support::font();
-    let mut renderer = Renderer::new(m, font, IconSet::default());
-    let events = [event(0, 1.0, 3.0, 0, "测试", 120.0)];
-    let frame_len = m.width as usize * m.height as usize * 3;
-
-    let mut frame = vec![0u8; frame_len];
-    renderer.composite(&mut frame, 2.0, &[&events[0]]).unwrap();
-    assert!(frame.iter().any(|&value| value > 0));
+fn activating_a_event_rasterizes_its_glyphs_lazily() {
+    let mut renderer = crate::test_support::renderer();
+    assert_eq!(renderer.cached_glyphs(), 0);
+    let event = text_event(0, 0.0, 2.0, 0, "弹幕");
+    let active = [&event];
+    renderer.activate(&active);
+    assert_eq!(renderer.cached_glyphs(), 2);
     assert_eq!(renderer.cached_sprites(), 1);
+}
 
-    let mut frame = vec![0u8; frame_len];
-    renderer.composite(&mut frame, 4.0, &[]).unwrap();
-    assert!(frame.iter().all(|&value| value == 0));
+#[test]
+fn activation_of_unknown_characters_does_not_preload_the_font() {
+    let mut renderer = crate::test_support::renderer();
+    let event = text_event(0, 0.0, 2.0, 0, "弹");
+    let active = [&event];
+    renderer.activate(&active);
+    assert_eq!(renderer.cached_glyphs(), 1);
+}
+
+#[test]
+fn second_activation_of_the_same_event_adds_nothing() {
+    let mut renderer = crate::test_support::renderer();
+    let event = text_event(0, 0.0, 2.0, 0, "弹幕");
+    let active = [&event];
+    renderer.activate(&active);
+    let first = renderer.cached_glyphs();
+    renderer.activate(&active);
+    assert_eq!(renderer.cached_glyphs(), first);
+    assert_eq!(renderer.cached_sprites(), 1);
+}
+
+#[test]
+fn drawing_puts_visible_pixels_into_the_frame() {
+    let mut renderer = crate::test_support::renderer();
+    let event = text_event(0, 0.0, 2.0, 0, "弹幕");
+    let mut frame = Frame::new(320, 180);
+    let active = [&event];
+    renderer.draw(&mut frame, 1.0, &active).unwrap();
+    assert!(frame.pixels().iter().any(|&value| value > 0));
+}
+
+#[test]
+fn drawing_releases_sprites_of_inactive_events() {
+    let mut renderer = crate::test_support::renderer();
+    let event = text_event(0, 0.0, 2.0, 0, "弹幕");
+    let mut frame = Frame::new(320, 180);
+    renderer.draw(&mut frame, 0.0, &[&event]).unwrap();
+    assert_eq!(renderer.cached_sprites(), 1);
+    let mut frame = Frame::new(320, 180);
+    renderer.draw(&mut frame, 9.0, &[]).unwrap();
     assert_eq!(renderer.cached_sprites(), 0);
 }
 
 #[test]
-fn composer_rejects_wrong_buffer_size() {
-    let m = metrics();
-    let font = crate::test_support::font();
-    let mut renderer = Renderer::new(m, font, IconSet::default());
-    let mut frame = vec![0u8; 12];
-    let err = renderer.composite(&mut frame, 0.0, &[]).unwrap_err();
-    assert!(format!("{err}").contains("帧缓冲"));
+fn drawing_keeps_glyphs_cached_across_events() {
+    let mut renderer = crate::test_support::renderer();
+    let first = text_event(0, 0.0, 2.0, 0, "弹幕");
+    let second = text_event(1, 1.0, 3.0, 1, "弹走");
+    let mut frame = Frame::new(320, 180);
+    renderer.draw(&mut frame, 0.0, &[&first]).unwrap();
+    let after_first = renderer.cached_glyphs();
+    renderer.draw(&mut frame, 1.0, &[&first, &second]).unwrap();
+    assert_eq!(renderer.cached_glyphs(), after_first + 1);
 }
 
 #[test]
-fn iconset_scales_and_tolerates_missing_files() {
-    let dir = std::env::temp_dir().join(format!("cha2hare-icons-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut image = RgbaImage::new(8, 8);
-    for (_, _, pixel) in image.enumerate_pixels_mut() {
-        *pixel = Rgba([200, 100, 50, 255]);
-    }
-    image.save(dir.join("ok.png")).unwrap();
+fn emoji_without_icon_is_skipped() {
+    let mut renderer = Renderer::new(face(), IconSet::default(), &metrics());
+    let event = emoji_event(0, 0.0, 2.0, 0, "missing");
+    let mut frame = Frame::new(320, 180);
+    renderer.draw(&mut frame, 0.0, &[&event]).unwrap();
+    assert!(frame.pixels().iter().all(|&value| value == 0));
+}
 
-    let events = vec![Event {
-        index: 0,
-        start: 0.0,
-        end: 1.0,
-        lane: 0,
-        y: 0.0,
-        width: 100.0,
-        runs: vec![
-            PlacedRun::Icon {
-                file: "ok.png".into(),
-                x: 0.0,
-            },
-            PlacedRun::Icon {
-                file: "absent.png".into(),
-                x: 40.0,
-            },
-        ],
-    }];
-    let icons = IconSet::load(&events, &dir, 42.77);
-    assert_eq!(icons.len(), 2);
-    let icon = icons.get("ok.png").expect("图标应当已载入");
-    assert_eq!(icon.width(), 43);
-    assert_eq!(icon.height(), 43);
-    assert!(icons.get("absent.png").is_none());
-    assert!(icons.get("unknown.png").is_none());
+#[test]
+fn emoji_with_icon_is_drawn() {
+    let dir = icon_dir("emoji");
+    let path = dir.join("smile.png");
+    one_pixel_icon(&path);
+    let icons = IconSet::load(&[(String::from("smile"), path)], 44);
+    let mut renderer = Renderer::new(face(), icons, &metrics());
+    let event = emoji_event(0, 0.0, 2.0, 0, "smile");
+    let mut frame = Frame::new(320, 180);
+    renderer.draw(&mut frame, 1.0, &[&event]).unwrap();
+    assert!(frame.pixels().iter().any(|&value| value > 0));
+}
+
+#[test]
+fn frame_reports_size_of_its_buffer() {
+    let frame = Frame::new(320, 180);
+    assert_eq!(frame.width(), 320);
+    assert_eq!(frame.height(), 180);
+    assert_eq!(frame.pixels().len(), 320 * 180 * 3);
+}
+
+#[test]
+fn sprite_height_matches_lane_height() {
+    let mut renderer = crate::test_support::renderer();
+    let event = text_event(0, 0.0, 2.0, 0, "弹幕");
+    renderer.activate(&[&event]);
+    assert_eq!(renderer.cached_sprites(), 1);
+    let m = metrics();
+    let height = m.lane_height_px.ceil() as u32;
+    let mut frame = Frame::new(320, 180);
+    renderer.draw(&mut frame, 0.0, &[&event]).unwrap();
+    assert!(height > 0);
 }

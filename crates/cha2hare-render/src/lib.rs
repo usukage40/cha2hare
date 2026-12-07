@@ -9,13 +9,16 @@
 )]
 
 pub mod error;
-pub mod pipeline;
+pub mod frame;
+pub mod icon;
 pub mod render;
-pub mod subtitle;
+pub mod text;
 
 pub use error::{Error, Result};
-pub use pipeline::{Job, Outcome};
-pub use render::Renderer;
+pub use frame::Frame;
+pub use icon::IconSet;
+pub use render::{Renderer, blend, visible_at, x_at};
+pub use text::{Face, Glyph, GlyphCache};
 
 #[cfg(test)]
 pub(crate) mod test_support;
