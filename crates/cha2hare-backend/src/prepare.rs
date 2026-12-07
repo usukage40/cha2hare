@@ -11,6 +11,8 @@ pub struct Prepared {
     pub report: LayoutReport,
     pub face: Face,
     pub icons: IconSet,
+    /// why: 没有原视频时合成在透明底上，帧尺寸与像素格式都要跟着选，故随前置产物一起定。
+    pub transparent: bool,
 }
 
 impl std::fmt::Debug for Prepared {
@@ -23,6 +25,7 @@ impl std::fmt::Debug for Prepared {
             .field("dropped", &self.report.dropped.len())
             .field("lanes", &self.report.lanes)
             .field("icons", &self.icons.len())
+            .field("transparent", &self.transparent)
             .finish()
     }
 }

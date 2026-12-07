@@ -7,6 +7,7 @@ use crate::prepare::Prepared;
 use crate::progress::{Pace, Progress};
 use crate::source::{self, catalog::Catalog};
 use crate::subtitle::SegmentSubtitle;
+use crate::timeline::Timeline;
 use cha2hare_core::layout::build;
 use cha2hare_core::text::Font;
 use cha2hare_core::{ChatPack, LayoutReport};
@@ -65,15 +66,38 @@ pub enum Task {
     },
 }
 
+/// why: 有没有原视频决定帧从哪来，把两者并成一个来源，下游只需按变体取帧。
+#[derive(Debug, Clone)]
+pub enum Source {
+    Video(PathBuf),
+    Timeline(Timeline),
+}
+
+impl Source {
+    pub fn video(&self) -> Option<&Path> {
+        match self {
+            Self::Video(path) => Some(path),
+            Self::Timeline(_) => None,
+        }
+    }
+}
+
 /// why: 每次任务都要重新声明聊天记录与字体，来源判定在载入时一次完成。
 #[derive(Debug, Clone)]
 pub struct Input {
     pub chats: PathBuf,
     pub font: PathBuf,
-    pub video: PathBuf,
+    pub source: Source,
     pub emoji: Option<PathBuf>,
     pub subtitle: Option<PathBuf>,
     pub config: Config,
+}
+
+impl Input {
+    /// why: 透明只由来源决定，有原视频就一定不透明，避免两处各自判断而给出不一致的帧格式。
+    pub fn transparent(&self) -> bool {
+        matches!(self.source, Source::Timeline(_))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -157,32 +181,10 @@ impl Job {
             });
         }
         let geometry = prepared.geometry;
-        let ffmpeg = self.tools.path(Tool::Ffmpeg)?;
-        let preroll = SEEK_PREROLL.min(at);
-        let burn = self.burn(input, (at - preroll, at + SEEK_MARGIN))?;
-        let mut decoder = FramesIn::open(&DecodeRequest {
-            ffmpeg,
-            video: &input.video,
-            start: at - preroll,
-            duration: preroll + SEEK_MARGIN,
-            width: geometry.width,
-            height: geometry.height,
-            fps: geometry.fps,
-            subtitle: burn.as_ref().map(SegmentSubtitle::path),
-        })?;
-        let mut frame = Frame::new(geometry.width, geometry.height);
-        let skip = (preroll * geometry.fps).round() as usize;
-        let mut read = 0usize;
-        for _ in 0..skip {
-            if !decoder.read_frame(frame.pixels_mut())? {
-                break;
-            }
-            read += 1;
+        let mut frame = blank(&prepared);
+        if let Some(video) = input.source.video() {
+            self.decode_still(input, video, &geometry, &mut frame, at)?;
         }
-        if read < skip || !decoder.read_frame(frame.pixels_mut())? {
-            return Err(Error::NoFrame { at });
-        }
-        decoder.finish().ok();
 
         let mut renderer = prepared.renderer();
         let active: Vec<&cha2hare_core::Event> = prepared
@@ -211,22 +213,14 @@ impl Job {
         let (start, end) = segment(range, prepared.info.duration)?;
         let ffmpeg = self.tools.path(Tool::Ffmpeg)?;
         let burn = self.burn(input, (start, end))?;
-        let mut decoder = FramesIn::open(&DecodeRequest {
-            ffmpeg,
-            video: &input.video,
-            start,
-            duration: end - start,
-            width: geometry.width,
-            height: geometry.height,
-            fps: geometry.fps,
-            subtitle: burn.as_ref().map(SegmentSubtitle::path),
-        })?;
-        let mut options = encode.clone();
-        if prepared.info.has_audio {
-            options.source = Some(input.video.clone());
-            options.start = start;
-            options.end = end;
-        }
+        let (mut decoder, options) = self.open(
+            input,
+            &geometry,
+            (start, end),
+            prepared.info.has_audio,
+            encode,
+            burn.as_ref(),
+        )?;
         let mut encoder = FramesOut::open(
             ffmpeg,
             output,
@@ -236,7 +230,7 @@ impl Job {
             &options,
         )?;
 
-        let mut frame = Frame::new(geometry.width, geometry.height);
+        let mut frame = blank(&prepared);
         let mut renderer = prepared.renderer();
         let events = &prepared.report.events;
         let total = geometry.total_frames(start, end);
@@ -244,7 +238,18 @@ impl Job {
         let mut cursor = 0usize;
         let mut index = 0usize;
         let mut pace = Pace::default();
-        while decoder.read_frame(frame.pixels_mut())? {
+        loop {
+            let filled = match decoder.as_mut() {
+                Some(decoder) => decoder.read_frame(frame.pixels_mut())?,
+                None if index < total => {
+                    frame.pixels_mut().fill(0);
+                    true
+                }
+                None => false,
+            };
+            if !filled {
+                break;
+            }
             if self.control.is_cancelled() {
                 return Err(Error::cancelled());
             }
@@ -269,7 +274,9 @@ impl Job {
                 });
             }
         }
-        decoder.finish()?;
+        if let Some(decoder) = decoder {
+            decoder.finish()?;
+        }
         let frames = encoder.finish()?;
         if frames != index {
             return Err(Error::Internal(format!(
@@ -281,14 +288,52 @@ impl Job {
         Ok(summary(&prepared, frames, seconds))
     }
 
+    // why: 解码器与编码选项都取决于来源：有视频时走ffmpeg解码并带源音轨，无视频时只要一份空帧。
+    fn open(
+        &self,
+        input: &Input,
+        geometry: &Geometry,
+        window: (f64, f64),
+        has_audio: bool,
+        encode: &EncodeOptions,
+        burn: Option<&SegmentSubtitle>,
+    ) -> Result<(Option<FramesIn>, EncodeOptions)> {
+        let (start, end) = window;
+        let decoder = match input.source.video() {
+            Some(video) => Some(FramesIn::open(&DecodeRequest {
+                ffmpeg: self.tools.path(Tool::Ffmpeg)?,
+                video,
+                start,
+                duration: end - start,
+                width: geometry.width,
+                height: geometry.height,
+                fps: geometry.fps,
+                subtitle: burn.map(SegmentSubtitle::path),
+            })?),
+            None => None,
+        };
+        let mut options = encode.clone();
+        if has_audio && let Some(source) = input.source.video() {
+            options.source = Some(source.to_path_buf());
+            options.start = start;
+            options.end = end;
+        }
+        Ok((decoder, options))
+    }
+
     fn prepare(&self, input: &Input, progress: &mut dyn FnMut(Progress)) -> Result<Prepared> {
         (progress)(Progress::Probing);
-        let info = self.probe(&input.video)?;
+        let info = match &input.source {
+            Source::Video(video) => self.probe(video)?,
+            Source::Timeline(timeline) => timeline.info(),
+        };
         let geometry = Geometry::resolve(&input.config, info.width, info.height, info.fps)?;
+        self.check_source(input)?;
         if input.subtitle.is_some() {
             Capability::inspect(self.tools.path(Tool::Ffmpeg)?, Tool::Ffmpeg)?
                 .enforce(&Requirement::default().libass(), Tool::Ffmpeg)?;
         }
+        let transparent = input.transparent();
         let loaded = source::load(&input.chats)?;
         let messages = loaded.pack.messages.len();
         (progress)(Progress::Layout { events: messages });
@@ -301,7 +346,21 @@ impl Job {
             report,
             face,
             icons,
+            transparent,
         })
+    }
+
+    // why: 无视频时字幕没有可烧录的底片，透明成片也无法从源视频取音轨，两条都要在开跑前拦下。
+    fn check_source(&self, input: &Input) -> Result<()> {
+        if input.source.video().is_some() {
+            return Ok(());
+        }
+        if input.subtitle.is_some() {
+            return Err(Error::Usage(String::from(
+                "没有视频时字幕无处烧录，请去掉字幕参数",
+            )));
+        }
+        Ok(())
     }
 
     fn probe(&self, video: &Path) -> Result<MediaInfo> {
@@ -310,6 +369,43 @@ impl Job {
             video,
             None,
         )?)
+    }
+
+    // why: 单帧要从时刻前几秒开始解码再丢帧，只按时刻定位会落在关键帧上，画面差出一些。
+    fn decode_still(
+        &self,
+        input: &Input,
+        video: &Path,
+        geometry: &Geometry,
+        frame: &mut Frame,
+        at: f64,
+    ) -> Result<()> {
+        let ffmpeg = self.tools.path(Tool::Ffmpeg)?;
+        let preroll = SEEK_PREROLL.min(at);
+        let burn = self.burn(input, (at - preroll, at + SEEK_MARGIN))?;
+        let mut decoder = FramesIn::open(&DecodeRequest {
+            ffmpeg,
+            video,
+            start: at - preroll,
+            duration: preroll + SEEK_MARGIN,
+            width: geometry.width,
+            height: geometry.height,
+            fps: geometry.fps,
+            subtitle: burn.as_ref().map(SegmentSubtitle::path),
+        })?;
+        let skip = (preroll * geometry.fps).round() as usize;
+        let mut read = 0usize;
+        for _ in 0..skip {
+            if !decoder.read_frame(frame.pixels_mut())? {
+                break;
+            }
+            read += 1;
+        }
+        if read < skip || !decoder.read_frame(frame.pixels_mut())? {
+            return Err(Error::NoFrame { at });
+        }
+        decoder.finish().ok();
+        Ok(())
     }
 
     fn burn(&self, input: &Input, window: (f64, f64)) -> Result<Option<SegmentSubtitle>> {
@@ -327,7 +423,7 @@ impl Job {
         report: &LayoutReport,
         side: f32,
     ) -> Result<IconSet> {
-        let catalog = match input.emoji.as_deref() {
+        let catalog = match emoji_manifest(input).as_deref() {
             Some(manifest) => Some(Catalog::load(manifest)?),
             None => None,
         };
@@ -343,6 +439,29 @@ impl Job {
             }
         }
         Ok(IconSet::load(&entries, side.round().max(1.0) as u32)?)
+    }
+}
+
+// why: 抓取阶段把清单与图标落在danmaku.jsonl同目录，缺省直接取它，用户不必每次再指一遍。
+fn emoji_manifest(input: &Input) -> Option<PathBuf> {
+    if input.emoji.is_some() {
+        return input.emoji.clone();
+    }
+    let sibling = input
+        .chats
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("emoji.json");
+    sibling.is_file().then_some(sibling)
+}
+
+// why: 有原视频时帧来自rgb24解码管道，不透明底可直接叠加；无视频时整帧透明，需带alpha的缓冲。
+fn blank(prepared: &Prepared) -> Frame {
+    let geometry = prepared.geometry;
+    if prepared.transparent {
+        Frame::alpha(geometry.width, geometry.height)
+    } else {
+        Frame::new(geometry.width, geometry.height)
     }
 }
 

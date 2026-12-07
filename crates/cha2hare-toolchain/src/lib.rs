@@ -26,7 +26,7 @@ pub mod install;
 
 pub use capability::{Capability, Requirement};
 pub use error::{Error, Result, SignIn};
-pub use ffmpeg::encode::EncodeOptions;
+pub use ffmpeg::encode::{Alpha, EncodeOptions};
 pub use ffmpeg::{DecodeRequest, FramesIn, FramesOut};
 pub use ffprobe::MediaInfo;
 pub use inventory::Status;

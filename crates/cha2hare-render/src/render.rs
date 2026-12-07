@@ -1,5 +1,5 @@
 use crate::error::Result;
-use crate::frame::Frame;
+use crate::frame::{Format, Frame};
 use crate::icon::IconSet;
 use crate::text::{Face, Glyph, GlyphCache};
 use cha2hare_core::{Event, Metrics, PlacedRun};
@@ -88,7 +88,10 @@ impl Renderer {
             let left = x_at(event, t, width as u32, self.speed_px_s).round() as i64
                 + i64::from(sprite.offset_x);
             let top = event.y.round() as i64;
-            blend(frame.pixels_mut(), width, height, sprite, left, top);
+            match frame.format() {
+                Format::Rgb24 => blend(frame.pixels_mut(), width, height, sprite, left, top),
+                Format::Rgba32 => over(frame.pixels_mut(), width, height, sprite, left, top),
+            }
         }
         self.retain(active);
         Ok(())
@@ -226,13 +229,13 @@ fn draw_glyph(image: &mut RgbaImage, glyph: &Glyph, pen: f32, baseline: f32) {
                 continue;
             }
             let pixel = image.get_pixel_mut(px as u32, py as u32);
-            over(pixel, [0, 0, 0], stroke);
-            over(pixel, [255, 255, 255], fill);
+            over_pixel(pixel, [0, 0, 0], stroke);
+            over_pixel(pixel, [255, 255, 255], fill);
         }
     }
 }
 
-fn over(pixel: &mut image::Rgba<u8>, color: [u8; 3], coverage: u8) {
+fn over_pixel(pixel: &mut image::Rgba<u8>, color: [u8; 3], coverage: u8) {
     if coverage == 0 {
         return;
     }
@@ -250,7 +253,7 @@ fn over(pixel: &mut image::Rgba<u8>, color: [u8; 3], coverage: u8) {
     pixel.0[3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
 }
 
-/// why: 帧缓冲是rgb24，精灵是rgba，混合按α逐通道算，越界部分裁掉而不是报错。
+/// why: 有原视频时帧是rgb24，精灵是rgba，混合按α逐通道算，越界部分裁掉而不是报错。
 pub fn blend(frame: &mut [u8], width: usize, height: usize, sprite: &Sprite, left: i64, top: i64) {
     let sw = sprite.width as i64;
     let sh = sprite.height as i64;
@@ -274,6 +277,41 @@ pub fn blend(frame: &mut [u8], width: usize, height: usize, sprite: &Sprite, lef
                 let over = u32::from(sprite.pixels[src + channel]);
                 frame[dst + channel] = ((over * alpha + under * (255 - alpha)) / 255) as u8;
             }
+        }
+    }
+}
+
+/// why: 无视频时帧是rgba，透明底上的叠加要连alpha一起合成，否则叠到原视频上会露出黑边。
+pub fn over(frame: &mut [u8], width: usize, height: usize, sprite: &Sprite, left: i64, top: i64) {
+    let sw = sprite.width as i64;
+    let sh = sprite.height as i64;
+    let x0 = left.max(0);
+    let y0 = top.max(0);
+    let x1 = (left + sw).min(width as i64);
+    let y1 = (top + sh).min(height as i64);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let src = ((y - top) * sw + (x - left)) as usize * 4;
+            let src_alpha = u32::from(sprite.pixels[src + 3]);
+            if src_alpha == 0 {
+                continue;
+            }
+            let dst = (y as usize * width + x as usize) * 4;
+            let dst_alpha = u32::from(frame[dst + 3]);
+            let inverse = 255 - src_alpha;
+            let out_alpha = src_alpha + dst_alpha * inverse / 255;
+            if out_alpha == 0 {
+                continue;
+            }
+            for channel in 0..3 {
+                let over = u32::from(sprite.pixels[src + channel]) * src_alpha;
+                let under = u32::from(frame[dst + channel]) * dst_alpha * inverse / 255;
+                frame[dst + channel] = ((over + under) / out_alpha).min(255) as u8;
+            }
+            frame[dst + 3] = out_alpha.min(255) as u8;
         }
     }
 }

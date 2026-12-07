@@ -162,3 +162,39 @@ fn sprite_height_matches_lane_height() {
     renderer.draw(&mut frame, 0.0, &[&event]).unwrap();
     assert!(height > 0);
 }
+
+#[test]
+fn over_writes_full_alpha_where_the_sprite_is_opaque() {
+    let mut pixels = vec![0u8; 3 * 3 * 4];
+    let sprite = crate::test_support::solid(1, 1, [255, 128, 0, 255]);
+    crate::render::over(&mut pixels, 3, 3, &sprite, 1, 1);
+    let offset = (3 + 1) * 4;
+    assert_eq!(&pixels[offset..offset + 4], &[255, 128, 0, 255]);
+}
+
+#[test]
+fn over_leaves_transparent_frame_untouched_for_transparent_sprite() {
+    let mut pixels = vec![9u8; 3 * 3 * 4];
+    let sprite = crate::test_support::solid(1, 1, [255, 0, 0, 0]);
+    crate::render::over(&mut pixels, 3, 3, &sprite, 0, 0);
+    assert!(pixels.iter().all(|&value| value == 9));
+}
+
+#[test]
+fn over_keeps_alpha_outside_the_sprite_footprint() {
+    let mut pixels = vec![0u8; 3 * 3 * 4];
+    let sprite = crate::test_support::solid(1, 1, [255, 255, 255, 255]);
+    crate::render::over(&mut pixels, 3, 3, &sprite, 0, 0);
+    assert_eq!(&pixels[0..4], &[255, 255, 255, 255]);
+    assert_eq!(&pixels[4..8], &[0, 0, 0, 0]);
+}
+
+#[test]
+fn drawing_into_an_alpha_frame_fills_alpha_only_where_glyphs_land() {
+    let mut renderer = crate::test_support::renderer();
+    let event = text_event(0, 0.0, 2.0, 0, "弹");
+    let mut frame = Frame::alpha(320, 180);
+    renderer.draw(&mut frame, 1.0, &[&event]).unwrap();
+    assert!(frame.pixels().iter().skip(3).step_by(4).any(|&a| a > 0));
+    assert!(frame.pixels().iter().skip(3).step_by(4).any(|&a| a == 0));
+}

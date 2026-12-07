@@ -19,6 +19,7 @@ pub mod prepare;
 pub mod progress;
 pub mod source;
 pub mod subtitle;
+pub mod timeline;
 pub mod tools;
 
 pub use cache::{Cache, Fetcher, Http};
@@ -28,7 +29,8 @@ pub use error::{Error, Result};
 pub use fetch::{Harvest, Pending, Request};
 pub use geometry::Geometry;
 pub use job::Job;
-pub use job::{Input, Outcome, Task};
+pub use job::{Input, Outcome, Source, Task};
 pub use prepare::Prepared;
 pub use progress::Progress;
+pub use timeline::Timeline;
 pub use tools::{Mark, Tool, ToolReport};
