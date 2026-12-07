@@ -35,4 +35,4 @@ pub use target::Target;
 pub use tool::Tool;
 pub use toolchain::{InstallPolicy, Spec, ToolPath, Toolchain};
 pub use version::Version;
-pub use ytdlp::{ChatLog, ChatRun, Download, Options, Video};
+pub use ytdlp::{ChatLog, ChatRun, Options, Video};

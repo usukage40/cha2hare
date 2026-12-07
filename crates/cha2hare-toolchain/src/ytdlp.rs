@@ -23,33 +23,6 @@ pub struct Options {
     pub cookies_from_browser: Option<String>,
 }
 
-/// why: 下载参数随版本漂移，构造集中成纯函数后才能用快照测试盯住命令行。
-#[derive(Debug, Clone)]
-pub struct Download {
-    pub url: String,
-    pub output: PathBuf,
-    pub format: Option<String>,
-    pub ffmpeg: Option<PathBuf>,
-    pub options: Options,
-}
-
-impl Download {
-    pub fn new(url: impl Into<String>, output: impl Into<PathBuf>) -> Self {
-        Self {
-            url: url.into(),
-            output: output.into(),
-            format: None,
-            ffmpeg: None,
-            options: Options::default(),
-        }
-    }
-
-    pub fn with_options(mut self, options: Options) -> Self {
-        self.options = options;
-        self
-    }
-}
-
 /// why: 聊天回放落在调用方给的目录里，一次抓取只产出一个文件，不必猜yt-dlp的命名规则。
 #[derive(Debug, Clone)]
 pub struct ChatLog {
@@ -103,12 +76,6 @@ pub struct Video {
     pub fps: Option<f64>,
 }
 
-pub fn run(ytdlp: &Path, request: &Download) -> Result<String> {
-    let args = args::build(request);
-    let out = exec::capture(ytdlp, &args)?;
-    into_message(out)
-}
-
 /// why: 判定直播状态要先读元数据，这一趟不落盘，失败时给出yt-dlp自己的说法。
 pub fn probe(ytdlp: &Path, url: &str, options: &Options) -> Result<Video> {
     let out = exec::capture(ytdlp, &args::probe(url, options))?;
@@ -149,13 +116,6 @@ fn object_block(text: &str) -> Option<&str> {
         }
     }
     None
-}
-
-/// why: 只有成品文件真的落盘才算抓取成功，yt-dlp在无聊天回放时退出码依旧是0。
-pub fn chat(ytdlp: &Path, request: &ChatLog) -> Result<PathBuf> {
-    let out = exec::capture(ytdlp, &args::chat(request))?;
-    into_message(out)?;
-    require_log(request)
 }
 
 // why: 抓取要边下边报进度，失败时stderr由Pipe保留，这里只负责把可照办的失败换成对应提示。

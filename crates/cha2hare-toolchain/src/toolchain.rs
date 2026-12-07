@@ -1,8 +1,7 @@
 use crate::error::{Error, Result};
-use crate::locate::{self, Locator, Origin};
+use crate::locate::{Locator, Origin};
 use crate::target::Target;
 use crate::tool::Tool;
-use crate::version::Version;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -16,8 +15,6 @@ pub enum InstallPolicy {
 #[derive(Debug, Clone)]
 pub struct Spec {
     pub overrides: BTreeMap<Tool, PathBuf>,
-    /// why: 由别处推导出的路径要单独记，自检表才不会把用户没指定过的工具标成指定。
-    pub derived: BTreeMap<Tool, PathBuf>,
     pub policy: InstallPolicy,
     pub root: Option<PathBuf>,
     pub search_path: Option<std::ffi::OsString>,
@@ -27,7 +24,6 @@ impl Default for Spec {
     fn default() -> Self {
         Self {
             overrides: BTreeMap::new(),
-            derived: BTreeMap::new(),
             policy: InstallPolicy::Never,
             root: Target::tools_root(None),
             search_path: None,
@@ -38,11 +34,6 @@ impl Default for Spec {
 impl Spec {
     pub fn with_override(mut self, tool: Tool, path: impl Into<PathBuf>) -> Self {
         self.overrides.insert(tool, path.into());
-        self
-    }
-
-    pub fn with_derived(mut self, tool: Tool, path: impl Into<PathBuf>) -> Self {
-        self.derived.insert(tool, path.into());
         self
     }
 
@@ -65,33 +56,20 @@ impl Spec {
 #[derive(Debug, Clone)]
 pub struct ToolPath {
     path: PathBuf,
-    version: Option<Version>,
     origin: Origin,
 }
 
 impl ToolPath {
     pub fn new(path: PathBuf, origin: Origin) -> Self {
-        Self {
-            path,
-            version: None,
-            origin,
-        }
+        Self { path, origin }
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    pub fn version(&self) -> Option<&Version> {
-        self.version.as_ref()
-    }
-
     pub fn origin(&self) -> Origin {
         self.origin
-    }
-
-    pub fn set_version(&mut self, version: Option<Version>) {
-        self.version = version;
     }
 }
 
@@ -109,9 +87,7 @@ impl Toolchain {
             let pinned = spec
                 .overrides
                 .get(&tool)
-                .map(|path| (path, Origin::Explicit))
-                .or_else(|| spec.derived.get(&tool).map(|path| (path, Origin::Derived)))
-                .map(|(path, origin)| (path.as_path(), origin));
+                .map(|path| (path.as_path(), Origin::Explicit));
             match locator.resolve(tool, pinned) {
                 Ok((path, origin)) => {
                     tools.insert(tool, ToolPath::new(path, origin));
@@ -160,15 +136,6 @@ impl Locator {
     }
 }
 
-/// why: 版本探测要跑子进程，单独一步，只读查找不会带上它。
-pub fn probe_versions(toolchain: &mut Toolchain) -> Result<()> {
-    for (tool, tool_path) in toolchain.tools.iter_mut() {
-        let version = locate::version(tool_path.path(), *tool)?;
-        tool_path.set_version(Some(version));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{InstallPolicy, Spec, Toolchain};
@@ -180,7 +147,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cha2hare-chain-{}", std::process::id()));
         let spec = Spec {
             overrides: BTreeMap::new(),
-            derived: BTreeMap::new(),
             policy: InstallPolicy::Never,
             root: Some(dir),
             search_path: Some(std::ffi::OsString::new()),

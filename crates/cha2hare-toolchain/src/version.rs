@@ -92,10 +92,6 @@ impl Version {
         self.text.clone()
     }
 
-    pub fn at_least(&self, other: &Self) -> bool {
-        self.parts >= other.parts
-    }
-
     /// why: 版本号本身是发布日期时才能算出龄期，其余工具返回None，检查项据此跳过。
     pub fn as_date(&self) -> Option<Date> {
         Date::parse(&self.text)
@@ -153,14 +149,6 @@ mod tests {
         assert!(Version::parse("version").is_none());
         assert!(Version::parse("").is_none());
         assert!(Version::parse("1:2.3").is_none());
-    }
-
-    #[test]
-    fn orders_numerically_not_lexically() {
-        let older = Version::parse("9.1").unwrap();
-        let newer = Version::parse("10.0").unwrap();
-        assert!(newer.at_least(&older));
-        assert!(!older.at_least(&newer));
     }
 
     #[test]

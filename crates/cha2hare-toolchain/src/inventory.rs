@@ -25,7 +25,6 @@ impl Status {
     pub fn origin_label(&self) -> &'static str {
         match self.origin {
             Some(Origin::Explicit) => "指定",
-            Some(Origin::Derived) => "推导",
             Some(Origin::Managed) => "托管",
             Some(Origin::SearchPath) => "PATH",
             None => "-",

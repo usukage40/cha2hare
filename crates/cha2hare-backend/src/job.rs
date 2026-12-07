@@ -43,7 +43,7 @@ impl std::fmt::Debug for Job {
     }
 }
 
-/// why: 出图、出片、导出布局与只探测是四件事，参数与产物都不同，用枚举分开比一堆Option清楚。
+/// why: 出图与出片是两件事，参数与产物都不同，用枚举分开比一堆Option清楚。
 #[derive(Debug, Clone)]
 pub enum Task {
     Still {
@@ -56,13 +56,6 @@ pub enum Task {
         output: PathBuf,
         range: Option<(f64, f64)>,
         encode: EncodeOptions,
-    },
-    Layout {
-        input: Input,
-        output: PathBuf,
-    },
-    Probe {
-        video: PathBuf,
     },
 }
 
@@ -136,34 +129,7 @@ impl Job {
                 range,
                 encode,
             } => self.video(input, output, *range, encode, progress),
-            Task::Layout { input, output } => self.layout(input, output, progress),
-            Task::Probe { video } => self.probe_only(video, progress),
         }
-    }
-
-    fn probe_only(&self, video: &Path, progress: &mut dyn FnMut(Progress)) -> Result<Outcome> {
-        (progress)(Progress::Probing);
-        let info = self.probe(video)?;
-        (progress)(Progress::Done {
-            seconds: info.duration,
-        });
-        Ok(Outcome {
-            seconds: info.duration,
-            ..Outcome::default()
-        })
-    }
-
-    fn layout(
-        &self,
-        input: &Input,
-        output: &Path,
-        progress: &mut dyn FnMut(Progress),
-    ) -> Result<Outcome> {
-        let prepared = self.prepare(input, progress)?;
-        let json = serde_json::to_string_pretty(&Export::new(&prepared))
-            .map_err(|err| Error::io(output, std::io::Error::other(err)))?;
-        std::fs::write(output, json).map_err(|err| Error::io(output, err))?;
-        Ok(summary(&prepared, 0, 0.0))
     }
 
     fn still(
@@ -493,69 +459,4 @@ fn summary(prepared: &Prepared, frames: usize, seconds: f64) -> Outcome {
         frames,
         seconds,
     }
-}
-
-#[derive(Debug, serde::Serialize)]
-struct Export {
-    config: ExportConfig,
-    events: Vec<ExportEvent>,
-    dropped: usize,
-}
-
-impl Export {
-    fn new(prepared: &Prepared) -> Self {
-        let m = prepared.geometry.metrics;
-        Self {
-            config: ExportConfig {
-                width: prepared.geometry.width,
-                height: prepared.geometry.height,
-                fps: prepared.geometry.fps,
-                font_size: prepared.geometry.font_px,
-                lane_height: m.lane_height_px,
-                lanes: m.lanes,
-                speed: m.speed_px_s,
-                top: m.top_px,
-                gap: m.gap_px,
-                icon: m.icon_px,
-            },
-            events: prepared
-                .report
-                .events
-                .iter()
-                .map(|event| ExportEvent {
-                    s: event.start,
-                    e: event.end,
-                    y: event.y,
-                    w: event.width,
-                    lane: event.lane,
-                    runs: event.runs.clone(),
-                })
-                .collect(),
-            dropped: prepared.report.dropped.len(),
-        }
-    }
-}
-
-#[derive(Debug, serde::Serialize)]
-struct ExportConfig {
-    width: u32,
-    height: u32,
-    fps: f64,
-    font_size: f32,
-    lane_height: f32,
-    lanes: u32,
-    speed: f32,
-    top: f32,
-    gap: f32,
-    icon: f32,
-}
-
-#[derive(Debug, serde::Serialize)]
-struct ExportEvent {
-    s: f64,
-    e: f64,
-    y: f32,
-    w: f32,
-    lane: u32,
-    runs: Vec<cha2hare_core::PlacedRun>,
 }

@@ -17,7 +17,6 @@ pub struct Locator {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Explicit,
-    Derived,
     Managed,
     SearchPath,
 }

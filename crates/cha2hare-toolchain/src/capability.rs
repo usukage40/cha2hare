@@ -4,28 +4,15 @@ use crate::tool::Tool;
 use crate::version::{Date, Version};
 use std::path::{Path, PathBuf};
 
-/// why: 版本下限与滤镜依赖是使用方的前置条件，放在工具层判定，调用处不再各写一遍。
+/// why: 滤镜依赖与新鲜度是使用方的前置条件，放在工具层判定，调用处不再各写一遍。
 #[derive(Debug, Clone, Default)]
 pub struct Requirement {
-    pub min: Option<Version>,
     pub libass: bool,
     /// why: YouTube的签名脚本随发版更新，只有按日期表达的新鲜度要求能挡住过旧的版本。
     pub max_age_days: Option<u32>,
 }
 
 impl Requirement {
-    pub fn at_least(min: &str) -> Result<Self> {
-        let parsed = Version::parse(min).ok_or_else(|| Error::Capability {
-            tool: String::from("version"),
-            detail: format!("无法解析版本下限 {min}"),
-        })?;
-        Ok(Self {
-            min: Some(parsed),
-            libass: false,
-            max_age_days: None,
-        })
-    }
-
     pub fn libass(mut self) -> Self {
         self.libass = true;
         self
@@ -61,15 +48,6 @@ impl Capability {
 
     /// why: libass只对会烧录字幕的ffmpeg有意义，对node这类工具提这条要求是误报。
     pub fn enforce(&self, requirement: &Requirement, tool: Tool) -> Result<()> {
-        if let Some(min) = requirement.min.as_ref()
-            && !self.version.at_least(min)
-        {
-            return Err(Error::Version {
-                tool: tool.to_string(),
-                required: min.to_string(),
-                found: self.version.to_string(),
-            });
-        }
         if requirement.libass && tool == Tool::Ffmpeg && !self.libass {
             return Err(Error::Capability {
                 tool: tool.to_string(),

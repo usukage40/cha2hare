@@ -34,11 +34,6 @@ pub enum Error {
         tool: String,
         target: String,
     },
-    Version {
-        tool: String,
-        required: String,
-        found: String,
-    },
     /// why: 版本号够新才解得开签名脚本，要比版本号更有说服力的说法，让人知道该升级而不是查参数。
     Stale {
         tool: String,
@@ -102,11 +97,6 @@ impl std::fmt::Display for Error {
             Self::Unsupported { tool, target } => {
                 write!(f, "没有为 {target} 提供 {tool} 的安装包")
             }
-            Self::Version {
-                tool,
-                required,
-                found,
-            } => write!(f, "{tool} 版本过低，需要 {required}，当前 {found}"),
             Self::Stale {
                 tool,
                 found,
