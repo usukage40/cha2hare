@@ -2,7 +2,6 @@ use ra_ap_syntax::ast::{self, AstNode};
 use ra_ap_syntax::{AstToken, Edition, SourceFile, SyntaxKind, SyntaxNode, SyntaxToken, TextSize};
 use std::collections::HashMap;
 
-mod credentials;
 mod files;
 mod items;
 mod judge;
@@ -78,7 +77,7 @@ fn run(argv: &[String]) -> Result<i32, String> {
 }
 
 fn check_quality(roots: &[std::path::PathBuf]) -> Result<i32, String> {
-    let key = judge::resolve_key()?;
+    let target = judge::target()?;
     let agent = judge::agent();
     let paths = sources(roots)?;
     let mut checked = 0;
@@ -99,7 +98,7 @@ fn check_quality(roots: &[std::path::PathBuf]) -> Result<i32, String> {
             siblings: &siblings,
             entries: &entries,
         };
-        let judged = judge::judge_file(&agent, &request, &key)?;
+        let judged = judge::judge_file(&agent, &request, &target)?;
         checked += judged.verdicts.len();
         tokens += judged.input_tokens;
         doubtful.extend(
@@ -217,7 +216,7 @@ const USAGE: &str = "\
 发现不合规注释时按 `文件:行:列` 逐条列出，并以退出码 1 结束。
 加 `--json` 时改为输出每个注释块及其所属符号、签名与源码，不判定也不报错。
 加 `--check-quality` 时调用 Jev 判定注释是否与源码相符，命中可疑项以退出码 1 结束。
-密钥取自 `COMMANDCODE_API_KEY` 或 `CC2_API_KEY`，其次读 `~/.dsh/.credentials.yaml` 的 refs。
+该模式需要 `COMMENT_LINT_JEV_ENDPOINT`、`COMMENT_LINT_JEV_MODEL` 与 `COMMENT_LINT_JEV_KEY`。
 ";
 
 struct Violation {

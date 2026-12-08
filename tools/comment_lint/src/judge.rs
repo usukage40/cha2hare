@@ -19,31 +19,58 @@ pub struct FileVerdicts {
     pub input_tokens: u64,
 }
 
-const ENDPOINT: &str = "https://api.commandcode.ai/provider/v1/systemone";
-const MODEL: &str = "typesafe/jev-1.14.0";
-const KEY_ENV: &str = "COMMANDCODE_API_KEY";
-const KEY_FALLBACK: &str = "CC2_API_KEY";
+const ENDPOINT_ENV: &str = "COMMENT_LINT_JEV_ENDPOINT";
+
+const MODEL_ENV: &str = "COMMENT_LINT_JEV_MODEL";
+
+const KEY_ENV: &str = "COMMENT_LINT_JEV_KEY";
 
 const INSTRUCTIONS: &str = "Is the doc comment factually accurate about the symbol and file shown? \
      Answer yes only if every claim it makes holds for this file.";
 
+/// why: 判定后端完全由环境变量决定，命令行工具不绑定任何具体服务商。
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub endpoint: String,
+    pub model: String,
+    pub key: String,
+}
+
+/// why: 三个变量缺一不可，缺哪个就点名哪个，让人知道还要补什么。
+pub fn target() -> Result<Target, String> {
+    Ok(Target {
+        endpoint: required(ENDPOINT_ENV)?,
+        model: required(MODEL_ENV)?,
+        key: required(KEY_ENV)?,
+    })
+}
+
+fn required(name: &str) -> Result<String, String> {
+    match std::env::var(name) {
+        Ok(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
+        _ => Err(format!(
+            "未设置环境变量 {name}，`--check-quality` 需要 {ENDPOINT_ENV}、{MODEL_ENV} 与 {KEY_ENV}"
+        )),
+    }
+}
+
 pub fn judge_file(
     agent: &ureq::Agent,
     request: &Request<'_>,
-    key: &str,
+    target: &Target,
 ) -> Result<FileVerdicts, String> {
     let mut verdicts = Vec::with_capacity(request.entries.len());
     let mut input_tokens = 0;
     for entry in request.entries {
         let state = build_state(request, entry);
         let payload = json!({
-            "model": MODEL,
+            "model": target.model,
             "state": state,
             "questions": {"q": {"type": "noul", "instructions": INSTRUCTIONS}},
         });
         let reply: Reply = agent
-            .post(ENDPOINT)
-            .header("Authorization", &format!("Bearer {key}"))
+            .post(&target.endpoint)
+            .header("Authorization", &format!("Bearer {}", target.key))
             .header("Content-Type", "application/json")
             .header("User-Agent", "comment-lint/0.1")
             .send_json(&payload)
@@ -121,20 +148,4 @@ struct Answer {
 #[derive(Debug, Deserialize)]
 struct Usage {
     input_tokens: u64,
-}
-
-pub fn resolve_key() -> Result<String, String> {
-    for name in [KEY_ENV, KEY_FALLBACK] {
-        if let Ok(value) = std::env::var(name) {
-            let value = value.trim().to_owned();
-            if !value.is_empty() {
-                return Ok(value);
-            }
-        }
-    }
-    crate::credentials::from_credentials().ok_or_else(|| {
-        format!(
-            "未找到 {KEY_ENV} 或 {KEY_FALLBACK}，请在环境变量或 ~/.dsh/.credentials.yaml 的 refs 下提供"
-        )
-    })
 }
