@@ -13,13 +13,17 @@
 ## DejaVuSans.ttf
 
 - 上游：DejaVu Fonts，<https://dejavu-fonts.github.io>
-- 许可：Bitstream Vera 与 DejaVu 许可（宽松，允许再分发）
+- 许可：Bitstream Vera 许可与 Arev 许可，允许再分发，全文见同目录 `LICENSE-DejaVu.txt`
+- 版权：Copyright (c) 2003 Bitstream, Inc.；Copyright (c) 2006 Tavmjong Bah
 - 用途：只有它带 `kern` 表，字距相关的断言必须用它；中文字体都用 GPOS 排版。
+- 注意：许可要求版权与免责声明随字体副本分发，改动本字体时须连带这份文件，
+  Bitstream 与 Vera 两个名称只能用于未修改的原字体。
 
 ## live_chat.jsonl
 
-- 来源：某场日文 YouTube 直播回放的聊天记录，
-  经 `yt-dlp --write-subs --sub-langs live_chat` 抓取后取样。
+- 来源：某场日文 YouTube 直播回放的聊天记录，经 `yt-dlp --write-subs --sub-langs live_chat`
+  抓取后取样。
+- 去敏：账号名已剔除，频道名替换为占位，正文与其余字段保持原样。
 - 取样：保留每种 renderer 的首条，再按时间轴均匀抽取，共 124 行；剔除与解析无关的追踪字段
   与多余缩略图，原始 8.3MB 压到 72KB。
 - 覆盖：`liveChatTextMessageRenderer`、`liveChatPaidMessageRenderer`、
