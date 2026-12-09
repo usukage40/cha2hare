@@ -35,6 +35,19 @@ pub struct Capability {
 impl Capability {
     pub fn inspect(path: &Path, tool: Tool) -> Result<Self> {
         let version = super::locate::version(path, tool)?;
+        Self::with_version(path, tool, version)
+    }
+
+    /// why: 托管副本的版本已由目录层级给出，再跑一次`--version`只会白白等冻结二进制解包。
+    pub fn inspect_with(path: &Path, tool: Tool, known: Option<Version>) -> Result<Self> {
+        let version = match known {
+            Some(version) => version,
+            None => super::locate::version(path, tool)?,
+        };
+        Self::with_version(path, tool, version)
+    }
+
+    fn with_version(path: &Path, tool: Tool, version: Version) -> Result<Self> {
         let libass = match tool {
             Tool::Ffmpeg => has_libass(path)?,
             _ => false,

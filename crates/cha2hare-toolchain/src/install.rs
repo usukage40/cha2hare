@@ -41,12 +41,12 @@ pub fn ensure_with(
             continue;
         }
         let locator = locate::Locator::new(Some(root.clone()));
-        let Some(path) = locator.managed_path(tool) else {
+        let Some((path, version)) = locator.managed_binary(tool) else {
             let resolution = manifest::resolve(tool, crate::target::Target::host())?;
             installed.push(install_entry(&root, &resolution, progress)?);
             continue;
         };
-        if !stale(&path, tool, requirement) {
+        if !stale(&path, tool, version, requirement) {
             continue;
         }
         let resolution = manifest::resolve(tool, crate::target::Target::host())?;
@@ -57,8 +57,13 @@ pub fn ensure_with(
 }
 
 // why: 判定要沿用与自检相同的规则，重装的触发条件才不会与红绿灯说的不一致。
-fn stale(path: &std::path::Path, tool: Tool, requirement: &Requirement) -> bool {
-    match Capability::inspect(path, tool) {
+fn stale(
+    path: &std::path::Path,
+    tool: Tool,
+    version: Option<crate::Version>,
+    requirement: &Requirement,
+) -> bool {
+    match Capability::inspect_with(path, tool, version) {
         Ok(capability) => capability.enforce(requirement, tool).is_err(),
         Err(_) => true,
     }

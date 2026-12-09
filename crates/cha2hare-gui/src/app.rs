@@ -145,17 +145,15 @@ impl Cha2HareApp {
         }
     }
 
-    /// why: 检查要跑四个子进程，放后台执行，界面主线程只等结果落地再重绘。
+    /// why: 检查要跑四个子进程，放后台并发执行，界面主线程只等结果落地再重绘。
     pub fn start_check(&mut self, cx: &mut Context<Self>) {
         self.busy = Busy::Checking;
         self.rows = Tool::ALL.into_iter().map(Row::new).collect();
         let (sender, receiver) = std::sync::mpsc::channel::<ToolReport>();
         let worker = std::thread::spawn(move || {
-            for tool in Tool::ALL {
-                if sender.send(tools::check(tool)).is_err() {
-                    break;
-                }
-            }
+            tools::check_all(|report| {
+                let _ = sender.send(report);
+            });
         });
         let task = cx.spawn(async move |this, cx| {
             loop {

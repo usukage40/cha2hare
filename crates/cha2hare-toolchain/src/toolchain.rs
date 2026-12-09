@@ -2,6 +2,7 @@ use crate::error::{Error, Result};
 use crate::locate::{Locator, Origin};
 use crate::target::Target;
 use crate::tool::Tool;
+use crate::version::Version;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -57,11 +58,25 @@ impl Spec {
 pub struct ToolPath {
     path: PathBuf,
     origin: Origin,
+    version: Option<Version>,
 }
 
 impl ToolPath {
     pub fn new(path: PathBuf, origin: Origin) -> Self {
-        Self { path, origin }
+        Self {
+            path,
+            origin,
+            version: None,
+        }
+    }
+
+    /// why: 托管目录按版本分层，目录名就是版本号，省掉为拿版本再跑一次子进程。
+    pub fn from_managed(path: PathBuf, version: Option<Version>) -> Self {
+        Self {
+            path,
+            origin: Origin::Managed,
+            version,
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -70,6 +85,11 @@ impl ToolPath {
 
     pub fn origin(&self) -> Origin {
         self.origin
+    }
+
+    /// why: `None`表示这份工具的版本要从二进制自己问，托管副本的版本随布局一并给出。
+    pub fn version(&self) -> Option<&Version> {
+        self.version.as_ref()
     }
 }
 
@@ -88,9 +108,9 @@ impl Toolchain {
                 .overrides
                 .get(&tool)
                 .map(|path| (path.as_path(), Origin::Explicit));
-            match locator.resolve(tool, pinned) {
-                Ok((path, origin)) => {
-                    tools.insert(tool, ToolPath::new(path, origin));
+            match locator.locate(tool, pinned) {
+                Ok(located) => {
+                    tools.insert(tool, located);
                 }
                 Err(err) if spec.policy == InstallPolicy::Auto => {
                     return Err(err);
@@ -140,6 +160,7 @@ impl Locator {
 mod tests {
     use super::{InstallPolicy, Spec, Toolchain};
     use crate::tool::Tool;
+    use crate::version::Version;
     use std::collections::BTreeMap;
 
     #[test]
@@ -193,5 +214,55 @@ mod tests {
             .with_search_path(Some(std::ffi::OsString::new()));
         let chain = Toolchain::resolve(&spec).unwrap();
         assert_eq!(chain.path(Tool::Ffmpeg).unwrap(), fake);
+    }
+
+    // why: 托管副本带出版本后，自检与陈旧判定都不必再跑子进程，这条链路要能一路取到它。
+    #[test]
+    fn carries_the_version_of_a_managed_tool() {
+        let dir =
+            std::env::temp_dir().join(format!("cha2hare-chain-managed-{}", std::process::id()));
+        let version_dir = dir.join("yt-dlp").join("2026.03.17").join("macos-arm64");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let tool = version_dir.join("yt-dlp");
+            std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+            let mut permissions = std::fs::metadata(&tool).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&tool, permissions).unwrap();
+        }
+        std::fs::write(dir.join("yt-dlp").join(".current"), "2026.03.17").unwrap();
+
+        let spec = Spec::default()
+            .with_root(Some(dir))
+            .with_search_path(Some(std::ffi::OsString::new()));
+        let chain = Toolchain::resolve(&spec).unwrap();
+        let found = chain.require(Tool::YtDlp).unwrap();
+        assert_eq!(
+            found.version().map(Version::as_string),
+            Some(String::from("2026.03.17"))
+        );
+    }
+
+    // why: PATH上的版本只能问二进制自己，这里留空才能让检索方决定何时去问。
+    #[test]
+    fn leaves_the_version_of_a_path_tool_open() {
+        let dir = std::env::temp_dir().join(format!("cha2hare-chain-pathv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let tool = dir.join("node");
+            std::fs::write(&tool, "#!/bin/sh\necho v22.14.0\n").unwrap();
+            let mut permissions = std::fs::metadata(&tool).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&tool, permissions).unwrap();
+        }
+        let spec = Spec::default()
+            .with_root(None)
+            .with_search_path(Some(dir.into_os_string()));
+        let chain = Toolchain::resolve(&spec).unwrap();
+        assert!(chain.require(Tool::Node).unwrap().version().is_none());
     }
 }

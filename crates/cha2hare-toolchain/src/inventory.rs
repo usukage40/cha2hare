@@ -64,7 +64,7 @@ pub fn inspect_tool(chain: &Toolchain, requirement: &Requirement, tool: Tool) ->
         libass: None,
         note: None,
     };
-    match Capability::inspect(found.path(), tool) {
+    match Capability::inspect_with(found.path(), tool, found.version().cloned()) {
         Ok(capability) => {
             status.version = Some(capability.version.to_string());
             if tool == Tool::Ffmpeg {

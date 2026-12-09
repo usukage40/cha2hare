@@ -2,6 +2,7 @@ use crate::error::{Error, Result};
 use crate::exec;
 use crate::target::Target;
 use crate::tool::Tool;
+use crate::toolchain::ToolPath;
 use crate::version::Version;
 use std::path::{Path, PathBuf};
 
@@ -47,7 +48,7 @@ impl Locator {
     /// why: 托管目录里的二进制是解包产物，位由下载决定，不再依赖系统PATH的布局。
     pub fn find(&self, tool: Tool) -> Vec<(PathBuf, Origin)> {
         let mut found = Vec::new();
-        if let Some(path) = self.managed_path(tool) {
+        if let Some((path, _)) = self.managed_binary(tool) {
             found.push((path, Origin::Managed));
         }
         if let Some(path) = self.search_path(tool) {
@@ -57,14 +58,19 @@ impl Locator {
     }
 
     pub fn managed_path(&self, tool: Tool) -> Option<PathBuf> {
+        self.managed_binary(tool).map(|(path, _)| path)
+    }
+
+    /// why: 托管目录的版本号就写在层级里，一次查找顺带把它带出来，别处不必再跑子进程问。
+    pub fn managed_binary(&self, tool: Tool) -> Option<(PathBuf, Option<Version>)> {
         let root = self.managed.as_deref()?;
         let current = read_current(&root.join(tool.binary()))?;
         let path = root
             .join(tool.binary())
-            .join(current)
+            .join(&current)
             .join(Target::host().slug())
             .join(tool.executable(self.windows));
-        path.is_file().then_some(path)
+        path.is_file().then(|| (path, Version::parse(&current)))
     }
 
     pub fn search_path(&self, tool: Tool) -> Option<PathBuf> {
@@ -96,6 +102,17 @@ impl Locator {
             .into_iter()
             .next()
             .ok_or_else(|| Error::not_found(tool.name()))
+    }
+
+    /// why: 托管副本的版本随目录层级一并给出，PATH上的才需要启动子进程，查找顺序的代价因此只在后者。
+    pub fn locate(&self, tool: Tool, pinned: Option<(&Path, Origin)>) -> Result<ToolPath> {
+        let (path, origin) = self.resolve(tool, pinned)?;
+        if origin == Origin::Managed
+            && let Some((_, Some(version))) = self.managed_binary(tool)
+        {
+            return Ok(ToolPath::from_managed(path, Some(version)));
+        }
+        Ok(ToolPath::new(path, origin))
     }
 }
 
@@ -197,6 +214,47 @@ mod tests {
         let dir = scratch("no-current");
         let locator = Locator::new(Some(dir)).with_windows(false);
         assert!(locator.managed_path(Tool::Ffmpeg).is_none());
+    }
+
+    // why: 托管目录的版本就是层级里的那一层，查找时一并取出，不必再启动二进制问一遍。
+    #[test]
+    fn reads_the_managed_version_from_the_layout() {
+        let dir = scratch("managed-version");
+        let root = dir.join("managed");
+        let version_dir = root.join("node").join("22.14.0").join("macos-arm64");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        #[cfg(unix)]
+        {
+            stub(&version_dir, "node");
+        }
+        std::fs::write(root.join("node").join(".current"), "22.14.0").unwrap();
+
+        let locator = Locator::new(Some(root)).with_windows(false);
+        let (path, version) = locator.managed_binary(Tool::Node).unwrap();
+        assert_eq!(
+            version.map(|version| version.as_string()),
+            Some(String::from("22.14.0"))
+        );
+        assert_eq!(path, version_dir.join("node"));
+    }
+
+    // why: 目录名不是版本号时不能凭空造一个，但这份二进制仍然找得到，交给子进程去问版本。
+    #[test]
+    fn keeps_a_managed_layer_that_is_not_a_version() {
+        let dir = scratch("bogus-version");
+        let root = dir.join("managed");
+        let version_dir = root.join("node").join("nightly").join("macos-arm64");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        #[cfg(unix)]
+        {
+            stub(&version_dir, "node");
+        }
+        std::fs::write(root.join("node").join(".current"), "nightly").unwrap();
+
+        let locator = Locator::new(Some(root)).with_windows(false);
+        let (path, version) = locator.managed_binary(Tool::Node).unwrap();
+        assert_eq!(path, version_dir.join("node"));
+        assert!(version.is_none());
     }
 
     #[test]

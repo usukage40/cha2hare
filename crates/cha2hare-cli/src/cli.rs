@@ -406,10 +406,13 @@ fn warn_if_stale(tools: &Toolchain, args: &ArgMatches) {
     if args.get_flag("quiet") {
         return;
     }
-    let Ok(path) = tools.path(Tool::YtDlp) else {
+    let Ok(ytdlp) = tools.require(Tool::YtDlp) else {
         return;
     };
-    let Ok(capability) = cha2hare_toolchain::Capability::inspect(path, Tool::YtDlp) else {
+    let path = ytdlp.path();
+    let Ok(capability) =
+        cha2hare_toolchain::Capability::inspect_with(path, Tool::YtDlp, ytdlp.version().cloned())
+    else {
         return;
     };
     let Some(max_age) = backend_tools::requirement().max_age_days else {

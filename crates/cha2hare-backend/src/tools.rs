@@ -12,6 +12,9 @@ pub use install::{InstallEvent, InstallPhase, install};
 // why: yt-dlp每月都有新签名脚本，留出半年余量既能挡住明显过旧的版本，又不会逼人频繁升级。
 const YTDLP_MAX_AGE_DAYS: u32 = 180;
 
+// why: 四个检查共用一次查找结果，失败原因先转成文本才能在并发分支间复制。
+type Resolved = std::result::Result<Toolchain, String>;
+
 /// why: 灯色三态要能被界面直接匹配，灰色留给还没查完的工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
@@ -72,10 +75,43 @@ pub fn check(tool: Tool) -> ToolReport {
 
 /// why: 查找条件可替换，测试与将来的自定义路径都走同一条检查路径。
 pub fn check_with(spec: &Spec, requirement: &Requirement, tool: Tool) -> ToolReport {
-    match Toolchain::resolve(spec) {
-        Ok(chain) => ToolReport::from_status(&inventory::inspect_tool(&chain, requirement, tool)),
-        Err(err) => ToolReport::failed(tool, err.to_string()),
+    let chain = Toolchain::resolve(spec).map_err(|err| err.to_string());
+    report_of(&chain, requirement, tool)
+}
+
+/// why: 启动界面要一次查完四个工具，逐个查会串行等最慢的那份二进制。
+pub fn check_all(report: impl FnMut(ToolReport)) {
+    check_all_with(&Spec::default(), &requirement(), report)
+}
+
+/// why: 一次解析供全部工具共用，四个检查各解析一遍只会重复扫同一轮目录。
+pub fn check_all_with(spec: &Spec, requirement: &Requirement, report: impl FnMut(ToolReport)) {
+    let chain = Toolchain::resolve(spec).map_err(|err| err.to_string());
+    check_each(requirement, &chain, report);
+}
+
+fn report_of(chain: &Resolved, requirement: &Requirement, tool: Tool) -> ToolReport {
+    match chain {
+        Ok(chain) => ToolReport::from_status(&inventory::inspect_tool(chain, requirement, tool)),
+        Err(err) => ToolReport::failed(tool, err.clone()),
     }
+}
+
+// why: 每个工具各占一个线程，探测完一个就回报一个，最慢的那份二进制不再拖住整排灯。
+fn check_each(requirement: &Requirement, chain: &Resolved, mut report: impl FnMut(ToolReport)) {
+    let (sender, receiver) = std::sync::mpsc::channel::<ToolReport>();
+    std::thread::scope(|scope| {
+        for tool in Tool::ALL {
+            let sender = sender.clone();
+            scope.spawn(move || {
+                let _ = sender.send(report_of(chain, requirement, tool));
+            });
+        }
+        drop(sender);
+        for outcome in receiver {
+            report(outcome);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -155,5 +191,21 @@ mod tests {
             "{}",
             report.detail
         );
+    }
+
+    // why: 启动界面一次查完四个工具，并发后每个工具仍只回报一次，界面不会收到重复的灯。
+    #[test]
+    fn reports_each_tool_exactly_once() {
+        let dir = std::env::temp_dir().join(format!("cha2hare-all-{}", std::process::id()));
+        let spec = Spec::default()
+            .with_root(Some(dir))
+            .with_search_path(Some(std::ffi::OsString::new()));
+        let mut seen = Vec::new();
+        super::check_all_with(&spec, &Requirement::default(), |report| {
+            assert!(!report.passed());
+            seen.push(report.tool);
+        });
+        seen.sort_unstable();
+        assert_eq!(seen, Tool::ALL.to_vec());
     }
 }
