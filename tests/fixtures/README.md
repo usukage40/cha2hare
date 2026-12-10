@@ -23,7 +23,8 @@
 
 - 来源：某场日文 YouTube 直播回放的聊天记录，经 `yt-dlp --write-subs --sub-langs live_chat`
   抓取后取样。
-- 去敏：账号名已剔除，频道名替换为占位，正文与其余字段保持原样。
+- 去敏：账号名已剔除，频道名替换为占位；频道 ID 换成同一占位，视频 ID 与
+  `openEngagementPanelCommand` 的 `params` 一并清空，正文与其余字段保持原样。
 - 取样：保留每种 renderer 的首条，再按时间轴均匀抽取，共 124 行；剔除与解析无关的追踪字段
   与多余缩略图，原始 8.3MB 压到 72KB。
 - 覆盖：`liveChatTextMessageRenderer`、`liveChatPaidMessageRenderer`、
@@ -35,6 +36,7 @@
 
 - 来源：与 `live_chat.jsonl` 同一场直播，经 `live_chat.jsonl` 的同类解析转成 core 的run序列，
   只保留 `at_ms`/`runs`/`id`，时间取前 180 秒，共 534 条。
+- 去敏：表情 run 里的频道 ID 前缀已换成占位，正文不变。
 - 分布：与真实直播一致，中位数 3 条/秒、p90 6 条/秒、峰值 48 条/秒，
   含 246 条带表情的消息。
 - 用途：core 布局的 golden 基准与容量验证。刻意保留真实密度，
