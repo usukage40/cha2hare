@@ -1,6 +1,6 @@
 [package]
 name = "cha2hare-player"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 license = "MIT"
 description = "预览播放器：alhazen 引擎解码，帧交给 GPUI 合成"

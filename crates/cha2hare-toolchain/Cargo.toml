@@ -1,6 +1,6 @@
 [package]
 name = "cha2hare-toolchain"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 license = "MIT"
 description = "外部可执行文件的定位、探测、安装与调用，覆盖 ffmpeg、ffprobe、yt-dlp 与 node"

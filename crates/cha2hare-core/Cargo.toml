@@ -1,6 +1,6 @@
 [package]
 name = "cha2hare-core"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 license = "MIT"
 description = "弹幕消息解析与轨道布局，不涉及渲染与视频 IO"

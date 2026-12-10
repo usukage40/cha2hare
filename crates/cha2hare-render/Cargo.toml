@@ -1,6 +1,6 @@
 [package]
 name = "cha2hare-render"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 license = "MIT"
 description = "把布局结果合成到帧缓冲，字形按需光栅化，不碰解码与编码"

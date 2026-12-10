@@ -1,6 +1,6 @@
 [package]
 name = "cha2hare-gui"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 license = "MIT"
 description = "cha2hare 图形界面，基于 GPUI 构建"

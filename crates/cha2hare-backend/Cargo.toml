@@ -1,6 +1,6 @@
 [package]
 name = "cha2hare-backend"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 license = "MIT"
 description = "统一后端：源适配、几何换算、任务编排与进度反馈，GUI与将来任何前端共用同一条流水线"

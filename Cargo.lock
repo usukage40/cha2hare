@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "cha2hare-backend"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cha2hare-core",
  "cha2hare-render",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "cha2hare-cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cha2hare-backend",
  "cha2hare-toolchain",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "cha2hare-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "cha2hare-gui"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cha2hare-backend",
  "cha2hare-player",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "cha2hare-player"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "alhazen-core",
  "cha2hare-backend",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "cha2hare-render"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cha2hare-core",
  "fontdue",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "cha2hare-toolchain"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "dirs",
  "flate2",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "comment-lint"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ra_ap_syntax",
  "serde",
