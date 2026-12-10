@@ -7,7 +7,7 @@ use cha2hare_toolchain::{Requirement, Spec, Toolchain};
 pub mod install;
 
 #[cfg(feature = "install")]
-pub use install::{InstallEvent, InstallPhase, install};
+pub use install::{InstallEvent, InstallPhase, install, update};
 
 // why: yt-dlp每月都有新签名脚本，留出半年余量既能挡住明显过旧的版本，又不会逼人频繁升级。
 const YTDLP_MAX_AGE_DAYS: u32 = 180;

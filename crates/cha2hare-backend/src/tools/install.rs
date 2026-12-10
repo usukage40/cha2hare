@@ -2,7 +2,6 @@
 use crate::error::{Error, Result};
 use cha2hare_toolchain::install::{self as toolchain_install, Installed, Progress};
 use cha2hare_toolchain::{Spec, Tool};
-use std::path::Path;
 
 /// why: 阶段名与顺序由工具链决定，界面只照抄，不在GUI里另排一套进度文案。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +12,7 @@ pub enum InstallPhase {
     Extracting,
     Activating,
     Installed,
+    Current,
     Failed,
 }
 
@@ -25,12 +25,13 @@ impl InstallPhase {
             Self::Extracting => "解包",
             Self::Activating => "激活",
             Self::Installed => "已安装",
+            Self::Current => "已是最新",
             Self::Failed => "安装失败",
         }
     }
 
     pub fn running(self) -> bool {
-        !matches!(self, Self::Installed | Self::Failed)
+        !matches!(self, Self::Installed | Self::Current | Self::Failed)
     }
 }
 
@@ -90,6 +91,15 @@ impl InstallEvent {
         }
     }
 
+    fn current(tool: Tool) -> Self {
+        Self {
+            tool,
+            phase: InstallPhase::Current,
+            fraction: None,
+            detail: None,
+        }
+    }
+
     fn failed(tool: Tool, detail: String) -> Self {
         Self {
             tool,
@@ -104,10 +114,23 @@ impl InstallEvent {
 pub fn install(tools: &[Tool], report: &mut impl FnMut(InstallEvent)) -> Result<()> {
     let Spec { root, .. } = Spec::default();
     let root = toolchain_install::layout::root_or_default(root).map_err(Error::Tool)?;
-    let mut run = |dir: &Path, tool: Tool, progress: &mut dyn FnMut(Progress)| {
-        toolchain_install::install_tool(dir, tool, progress).map_err(Error::Tool)
+    let mut run = |tool: Tool, progress: &mut dyn FnMut(Progress)| {
+        toolchain_install::install_tool(&root, tool, progress)
+            .map(Some)
+            .map_err(Error::Tool)
     };
-    run_batch(tools, &root, &mut run, report);
+    run_batch(tools, &mut run, report);
+    Ok(())
+}
+
+/// why: 更新由设置界面显式发起，只把托管的工具抬到解析出的最新版，已是最新的照原样留着。
+pub fn update(report: &mut impl FnMut(InstallEvent)) -> Result<()> {
+    let spec = Spec::default();
+    let requirement = super::requirement();
+    let mut run = |tool: Tool, progress: &mut dyn FnMut(Progress)| {
+        toolchain_install::refresh_tool(&spec, &requirement, tool, progress).map_err(Error::Tool)
+    };
+    run_batch(&Tool::ALL, &mut run, report);
     Ok(())
 }
 
@@ -121,21 +144,21 @@ fn summary(installed: &Installed) -> String {
     format!("{}（{}）{source}", installed.version, installed.license)
 }
 
-type InstallOne<'a> = dyn FnMut(&Path, Tool, &mut dyn FnMut(Progress)) -> Result<Installed> + 'a;
+type InstallOne<'a> = dyn FnMut(Tool, &mut dyn FnMut(Progress)) -> Result<Option<Installed>> + 'a;
 
 fn run_batch(
     tools: &[Tool],
-    root: &Path,
     install_one: &mut InstallOne<'_>,
     report: &mut impl FnMut(InstallEvent),
 ) {
     for tool in tools {
         report(InstallEvent::preparing(*tool));
-        let result = install_one(root, *tool, &mut |progress| {
+        let result = install_one(*tool, &mut |progress| {
             report(InstallEvent::from_progress(*tool, progress));
         });
         match result {
-            Ok(installed) => report(InstallEvent::finished(*tool, summary(&installed))),
+            Ok(Some(installed)) => report(InstallEvent::finished(*tool, summary(&installed))),
+            Ok(None) => report(InstallEvent::current(*tool)),
             Err(err) => report(InstallEvent::failed(*tool, err.to_string())),
         }
     }
@@ -147,7 +170,6 @@ mod tests {
     use crate::error::Error;
     use cha2hare_toolchain::install::Installed;
     use cha2hare_toolchain::{Tool, Version};
-    use std::path::Path;
 
     #[test]
     fn describes_each_phase_in_one_line() {
@@ -171,6 +193,10 @@ mod tests {
         assert_eq!(done.describe(), "已安装 node 22.14.0（MIT）");
         assert!(!done.phase.running());
 
+        let current = InstallEvent::current(Tool::YtDlp);
+        assert_eq!(current.describe(), "已是最新 yt-dlp");
+        assert!(!current.phase.running());
+
         let failed = InstallEvent::failed(Tool::YtDlp, String::from("网络中断"));
         assert_eq!(failed.describe(), "安装失败 yt-dlp 网络中断");
     }
@@ -189,9 +215,7 @@ mod tests {
     fn keeps_going_after_one_tool_fails() {
         let mut seen: Vec<InstallEvent> = Vec::new();
         let mut install_one =
-            |_root: &Path,
-             tool: Tool,
-             progress: &mut dyn FnMut(cha2hare_toolchain::install::Progress)| {
+            |tool: Tool, progress: &mut dyn FnMut(cha2hare_toolchain::install::Progress)| {
                 progress(cha2hare_toolchain::install::Progress::Downloading {
                     received: 50,
                     total: Some(100),
@@ -199,11 +223,10 @@ mod tests {
                 if tool == Tool::Ffprobe {
                     return Err(Error::Tool(cha2hare_toolchain::Error::not_found("ffprobe")));
                 }
-                Ok(installed(tool, "6.0"))
+                Ok(Some(installed(tool, "6.0")))
             };
         run_batch(
             &[Tool::Ffmpeg, Tool::Ffprobe, Tool::Node],
-            Path::new("/tmp/cha2hare-fake"),
             &mut install_one,
             &mut |event| seen.push(event),
         );
@@ -225,6 +248,21 @@ mod tests {
         assert_eq!(seen[2].describe(), "已安装 ffmpeg 6.0（MIT）");
         assert!(seen[5].describe().contains("ffprobe"));
         assert!(seen[8].describe().starts_with("已安装 node"));
+    }
+
+    // why: 更新里已是新版的工具不该再下一次，界面靠`Current`把灯直接转绿。
+    #[test]
+    fn reports_a_tool_that_is_already_current() {
+        let mut seen: Vec<InstallEvent> = Vec::new();
+        let mut keep =
+            |_tool: Tool, _progress: &mut dyn FnMut(cha2hare_toolchain::install::Progress)| {
+                Ok(None)
+            };
+        run_batch(&[Tool::Node], &mut keep, &mut |event| seen.push(event));
+        let phases: Vec<InstallPhase> = seen.iter().map(|event| event.phase).collect();
+        assert_eq!(phases, [InstallPhase::Preparing, InstallPhase::Current]);
+        assert_eq!(seen[1].describe(), "已是最新 node");
+        assert!(!seen[1].phase.running());
     }
 
     #[test]
