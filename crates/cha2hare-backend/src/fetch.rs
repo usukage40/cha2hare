@@ -2,7 +2,7 @@
 use crate::cache::{Cache, Fetcher, Http};
 use crate::error::{Error, Result};
 use crate::source;
-use cha2hare_toolchain::{ChatLog, ChatRun, Options, Tool, Toolchain, Video};
+use cha2hare_toolchain::{ChatLog, ChatRun, Options, Spec, Tool, Toolchain, Video};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -87,6 +87,81 @@ pub struct Request {
     pub output: PathBuf,
     pub dir: PathBuf,
     pub options: Options,
+}
+
+/// why: 抓取分三步，前端只需把每一步映射成提示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Checking,
+    Confirmed,
+    Downloading,
+}
+
+/// why: 成品名与命令行的`--output`缺省值保持一致，图形界面不必另造一套。
+pub const DANMAKU_FILE: &str = "danmaku.jsonl";
+
+/// why: 界面只需要一次调用就能跑完判定、确认、下载，步骤与进度都由回调带出去。
+pub fn collect(url: &str, dir: &Path, on_stage: &mut dyn FnMut(Stage)) -> Result<Harvest> {
+    if dir.as_os_str().is_empty() {
+        return Err(Error::Usage(String::from("缺少保存目录")));
+    }
+    let tools = Toolchain::resolve(&Spec::default())?;
+    (on_stage)(Stage::Checking);
+    let pending = inspect(&tools, url, &Options::default())?;
+    if !pending.live.harvestable() {
+        return Err(Error::live(pending.status(), pending.live.complaint()));
+    }
+    (on_stage)(Stage::Confirmed);
+    let request = Request {
+        url: url.to_owned(),
+        output: dir.join(DANMAKU_FILE),
+        dir: dir.to_path_buf(),
+        options: Options::default(),
+    };
+    harvest(&tools, &cache(), &http(), &pending, &request, &mut |_| {
+        (on_stage)(Stage::Downloading)
+    })
+}
+
+/// why: 界面开跑前就要显示ID，ID只从地址取，保证显示与实际抓取同源。
+pub fn youtube_id(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let (authority, tail) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority
+        .trim_start_matches("www.")
+        .trim_start_matches("m.");
+    if !(host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com")) {
+        return None;
+    }
+    let (path, rest) = tail.split_once('?').unwrap_or((tail, ""));
+    let query = rest.split('#').next().unwrap_or_default();
+    if host == "youtu.be" {
+        return path
+            .split('/')
+            .next()
+            .filter(|id| valid_id(id))
+            .map(str::to_owned);
+    }
+    if let Some(id) = query.split('&').find_map(|pair| pair.strip_prefix("v=")) {
+        return valid_id(id).then(|| id.to_owned());
+    }
+    ["live/", "shorts/", "embed/", "v/"]
+        .iter()
+        .find_map(|prefix| {
+            let id = path.strip_prefix(prefix)?.split('/').next()?;
+            valid_id(id).then(|| id.to_owned())
+        })
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
 }
 
 // why: 表情清单沿用目录约定的emoji.json，渲染时按清单找图，抓取阶段就写齐。
@@ -221,7 +296,54 @@ pub fn http() -> Http {
 
 #[cfg(test)]
 mod tests {
-    use super::{Live, extension};
+    use super::{Live, extension, youtube_id};
+
+    #[test]
+    fn reads_the_id_from_every_watch_form() {
+        for (url, expected) in [
+            (
+                "https://www.youtube.com/watch?v=T0TaUuzlRJk",
+                Some("T0TaUuzlRJk"),
+            ),
+            (
+                "https://www.youtube.com/watch?v=T0TaUuzlRJk&t=10s",
+                Some("T0TaUuzlRJk"),
+            ),
+            (
+                "https://m.youtube.com/watch?app=desktop&v=T0TaUuzlRJk",
+                Some("T0TaUuzlRJk"),
+            ),
+            ("https://youtu.be/T0TaUuzlRJk", Some("T0TaUuzlRJk")),
+            ("https://youtu.be/T0TaUuzlRJk?t=42", Some("T0TaUuzlRJk")),
+            (
+                "https://www.youtube.com/live/T0TaUuzlRJk",
+                Some("T0TaUuzlRJk"),
+            ),
+            (
+                "https://www.youtube.com/live/T0TaUuzlRJk?feature=share",
+                Some("T0TaUuzlRJk"),
+            ),
+            (
+                "https://www.youtube.com/shorts/T0TaUuzlRJk",
+                Some("T0TaUuzlRJk"),
+            ),
+        ] {
+            assert_eq!(youtube_id(url).as_deref(), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn refuses_addresses_that_carry_no_id() {
+        for url in [
+            "",
+            "https://example.com/watch?v=T0TaUuzlRJk",
+            "https://www.youtube.com/watch?v=short",
+            "https://www.youtube.com/@channel",
+            "https://youtu.be/",
+        ] {
+            assert_eq!(youtube_id(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn reads_every_live_status_yt_dlp_reports() {

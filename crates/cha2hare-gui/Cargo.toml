@@ -12,6 +12,7 @@ path = "src/main.rs"
 # why: 发布版 gpui-ce 0.3.0 的 macOS 后端在启动回调里打开窗口会死锁，固定到已修复的commit。
 [dependencies]
 gpui = { package = "gpui-ce", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
+gpui_elements = { package = "gpui_ce_elements", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
 gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
 cha2hare-backend = { path = "../cha2hare-backend", features = ["install"] }
 

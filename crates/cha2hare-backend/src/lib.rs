@@ -26,7 +26,7 @@ pub use cache::{Cache, Fetcher, Http};
 pub use config::Config;
 pub use control::Control;
 pub use error::{Error, Result};
-pub use fetch::{Harvest, Pending, Request};
+pub use fetch::{Harvest, Pending, Request, Stage};
 pub use geometry::Geometry;
 pub use job::Job;
 pub use job::{Input, Outcome, Source, Task};

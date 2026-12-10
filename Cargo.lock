@@ -878,6 +878,7 @@ version = "0.1.0"
 dependencies = [
  "cha2hare-backend",
  "gpui-ce",
+ "gpui_ce_elements",
  "gpui_ce_platform",
 ]
 
@@ -2270,6 +2271,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "gpui_ce_elements"
+version = "0.4.0"
+source = "git+https://github.com/gpui-ce/gpui-ce?rev=b4c6e1186c8e849c162528ec11b4a5b28442da9b#b4c6e1186c8e849c162528ec11b4a5b28442da9b"
+dependencies = [
+ "derive_setters",
+ "gpui-ce",
+ "palette",
+ "smallvec",
+ "unicode-segmentation",
 ]
 
 [[package]]
