@@ -8,7 +8,7 @@ use crate::prepare::Prepared;
 use crate::preview;
 use crate::progress::{Pace, Progress};
 use crate::source;
-use crate::subtitle::SegmentSubtitle;
+use crate::subtitle::{self, SegmentSubtitle};
 use crate::timeline::Timeline;
 use cha2hare_render::Frame;
 use cha2hare_toolchain::ffmpeg::decode::DecodeRequest;
@@ -310,13 +310,16 @@ impl Job {
     }
 
     fn prepare(&self, input: &Input, progress: &mut dyn FnMut(Progress)) -> Result<Prepared> {
+        self.check_source(input)?;
+        if let Some(subtitle) = input.subtitle.as_deref() {
+            subtitle::validate(subtitle)?;
+        }
         (progress)(Progress::Probing);
         let info = match &input.source {
             Source::Video(video) => self.probe(video)?,
             Source::Timeline(timeline) => timeline.info(),
         };
         let geometry = Geometry::resolve(&input.config, info.width, info.height, info.fps)?;
-        self.check_source(input)?;
         if input.subtitle.is_some() {
             Capability::inspect(self.tools.path(Tool::Ffmpeg)?, Tool::Ffmpeg)?
                 .enforce(&Requirement::default().libass(), Tool::Ffmpeg)?;

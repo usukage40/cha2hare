@@ -31,6 +31,18 @@ impl Drop for SegmentSubtitle {
     }
 }
 
+/// why: 字幕只按ASS解析，SRT会在解码阶段才被libass拒绝，开跑前按格式拦下。
+pub fn validate(source: &Path) -> Result<()> {
+    let text = fs::read_to_string(source).map_err(|err| Error::io(source, err))?;
+    if text.contains("[Script Info]") || text.contains("[Events]") {
+        return Ok(());
+    }
+    Err(Error::Usage(format!(
+        "字幕只支持ASS格式，{}里没有[Script Info]或[Events]",
+        source.display()
+    )))
+}
+
 pub fn parse_time(value: &str) -> Option<f64> {
     let text = value.trim();
     let (hours, rest) = take_number(text)?;
@@ -121,7 +133,7 @@ fn take_exact_digits(text: &str, count: usize) -> Option<(u32, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{fmt_time, parse_time, segment_ass};
+    use super::{fmt_time, parse_time, segment_ass, validate};
     use std::fs;
     use std::path::PathBuf;
 
@@ -220,5 +232,24 @@ mod tests {
         segment_ass(&src, &dst, 2.0, 4.0).unwrap();
         let out = fs::read_to_string(&dst).unwrap();
         assert!(out.contains("0:00:01.00,0:00:02.00"));
+    }
+
+    #[test]
+    fn accepts_an_ass_track() {
+        let dir = scratch("accept-ass");
+        let path = dir.join("in.ass");
+        fs::write(&path, SAMPLE).unwrap();
+        assert!(validate(&path).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_subtitle_that_is_not_ass() {
+        let dir = scratch("reject-srt");
+        let path = dir.join("in.srt");
+        fs::write(&path, "1\n00:00:01,000 --> 00:00:02,000\n早\n").unwrap();
+        assert!(matches!(
+            validate(&path),
+            Err(crate::error::Error::Usage(_))
+        ));
     }
 }
