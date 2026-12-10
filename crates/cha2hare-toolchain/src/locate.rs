@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct Locator {
     managed: Option<PathBuf>,
+    beside: Option<PathBuf>,
     path: Option<std::ffi::OsString>,
     windows: bool,
 }
@@ -18,6 +19,7 @@ pub struct Locator {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Explicit,
+    Beside,
     Managed,
     SearchPath,
 }
@@ -26,9 +28,15 @@ impl Locator {
     pub fn new(root: Option<PathBuf>) -> Self {
         Self {
             managed: root,
+            beside: None,
             path: std::env::var_os("PATH"),
             windows: Target::host().windows(),
         }
+    }
+
+    pub fn with_beside(mut self, beside: Option<PathBuf>) -> Self {
+        self.beside = beside;
+        self
     }
 
     pub fn with_search_path(mut self, path: Option<std::ffi::OsString>) -> Self {
@@ -45,9 +53,12 @@ impl Locator {
         self.path.is_some()
     }
 
-    /// why: 托管目录里的二进制是解包产物，位由下载决定，不再依赖系统PATH的布局。
+    /// why: 顺序固定为程序目录、托管目录、PATH，用户放在程序旁边的那份压过本项目下载的副本。
     pub fn find(&self, tool: Tool) -> Vec<(PathBuf, Origin)> {
         let mut found = Vec::new();
+        if let Some(path) = self.beside_binary(tool) {
+            found.push((path, Origin::Beside));
+        }
         if let Some((path, _)) = self.managed_binary(tool) {
             found.push((path, Origin::Managed));
         }
@@ -55,6 +66,12 @@ impl Locator {
             found.push((path, Origin::SearchPath));
         }
         found
+    }
+
+    /// why: 程序目录里没有版本层级，版本只能等子进程问，查找阶段只确认这个文件能执行。
+    pub fn beside_binary(&self, tool: Tool) -> Option<PathBuf> {
+        let candidate = self.beside.as_deref()?.join(tool.executable(self.windows));
+        executable(&candidate, self.windows).then_some(candidate)
     }
 
     pub fn managed_path(&self, tool: Tool) -> Option<PathBuf> {
@@ -255,6 +272,45 @@ mod tests {
         let (path, version) = locator.managed_binary(Tool::Node).unwrap();
         assert_eq!(path, version_dir.join("node"));
         assert!(version.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prefers_beside_over_managed_and_search_path() {
+        let dir = scratch("beside");
+        let beside = dir.join("beside");
+        let managed = dir.join("managed");
+        let system = dir.join("system");
+        for dir in [&beside, &managed, &system] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let version_dir = managed.join("ffmpeg").join("9.1").join("macos-arm64");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::write(managed.join("ffmpeg").join(".current"), "9.1").unwrap();
+        stub(&beside, "ffmpeg");
+        stub(&version_dir, "ffmpeg");
+        stub(&system, "ffmpeg");
+
+        let locator = Locator::new(Some(managed))
+            .with_beside(Some(beside.clone()))
+            .with_search_path(Some(system.into_os_string()))
+            .with_windows(false);
+        let found = locator.find(Tool::Ffmpeg);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0], (beside.join("ffmpeg"), Origin::Beside));
+        assert_eq!(found[1].1, Origin::Managed);
+        assert_eq!(found[2].1, Origin::SearchPath);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_a_beside_file_that_is_not_executable() {
+        let dir = scratch("beside-mode");
+        std::fs::write(dir.join("ffmpeg"), "data").unwrap();
+        let locator = Locator::new(None)
+            .with_beside(Some(dir))
+            .with_windows(false);
+        assert!(locator.beside_binary(Tool::Ffmpeg).is_none());
     }
 
     #[test]

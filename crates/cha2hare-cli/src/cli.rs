@@ -207,8 +207,10 @@ fn geometry_args() -> Vec<Arg> {
 
 fn tool_args() -> Vec<Arg> {
     vec![
-        optional_arg("yt-dlp").help("yt-dlp可执行文件路径，缺省先找托管目录再查PATH"),
-        optional_arg("ffmpeg").help("ffmpeg可执行文件路径，缺省先找托管目录再查PATH"),
+        optional_arg("yt-dlp")
+            .help("yt-dlp可执行文件路径，缺省先找程序所在目录，再找托管目录与PATH"),
+        optional_arg("ffmpeg")
+            .help("ffmpeg可执行文件路径，缺省先找程序所在目录，再找托管目录与PATH"),
     ]
 }
 

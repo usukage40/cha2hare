@@ -29,7 +29,7 @@ pub struct Installed {
     pub upstream: bool,
 }
 
-/// why: 过旧的托管版本要能靠重装换掉，只看有没有装过会让`--install-tools`升不动版本。
+/// why: 过旧的托管版本要能靠重装换掉，只看有没有装过会让`--install-tools`升不动版本；用户放在程序目录的那份不覆盖。
 pub fn ensure_with(
     spec: &Spec,
     requirement: &Requirement,
@@ -38,11 +38,14 @@ pub fn ensure_with(
     let root = layout::root_or_default(spec.root.clone())?;
     progress(Progress::Resolving);
     let mut installed = Vec::new();
+    let locator = locate::Locator::new(Some(root.clone())).with_beside(spec.beside.clone());
     for tool in Tool::ALL {
         if spec.overrides.contains_key(&tool) {
             continue;
         }
-        let locator = locate::Locator::new(Some(root.clone()));
+        if locator.beside_binary(tool).is_some() {
+            continue;
+        }
         let Some((path, version)) = locator.managed_binary(tool) else {
             let resolution = manifest::resolve(tool, crate::target::Target::host())?;
             installed.push(install_entry(&root, &resolution, progress)?);
@@ -71,18 +74,22 @@ fn stale(
     }
 }
 
-/// why: ffmpeg与ffprobe来自同一构建，装其中一个时顺手补齐另一个，否则探针会去系统里找不同版本。
+/// why: ffmpeg与ffprobe来自同一构建，装其中一个时顺手补齐另一个，否则探针会去系统里找不同版本；用户放在程序目录里的那份不覆盖。
 pub fn install_tool(
-    root: &std::path::Path,
+    spec: &Spec,
     tool: Tool,
     progress: &mut dyn FnMut(Progress),
-) -> Result<Installed> {
-    let target = crate::target::Target::host();
-    let resolution = manifest::resolve(tool, target)?;
-    install_entry(root, &resolution, progress)
+) -> Result<Option<Installed>> {
+    let root = layout::root_or_default(spec.root.clone())?;
+    let locator = locate::Locator::new(Some(root.clone())).with_beside(spec.beside.clone());
+    if locator.beside_binary(tool).is_some() {
+        return Ok(None);
+    }
+    let resolution = manifest::resolve(tool, crate::target::Target::host())?;
+    install_entry(&root, &resolution, progress).map(Some)
 }
 
-/// why: 更新只该动由本项目托管的那一份，同版、更新的版本以及别人装的都不重下，返回None表示无需动手。
+/// why: 更新只该动由本项目托管的那一份，同版、更新的版本、别人装的以及程序目录里的都不重下，返回None表示无需动手。
 pub fn refresh_tool(
     spec: &Spec,
     requirement: &Requirement,
@@ -90,6 +97,12 @@ pub fn refresh_tool(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Option<Installed>> {
     if spec.overrides.contains_key(&tool) {
+        return Ok(None);
+    }
+    if locate::Locator::from_spec(spec)
+        .beside_binary(tool)
+        .is_some()
+    {
         return Ok(None);
     }
     let chain = Toolchain::resolve(spec)?;
@@ -292,6 +305,71 @@ mod tests {
             .with_search_path(Some(std::ffi::OsString::new()));
         let mut phases = Vec::new();
         let outcome = refresh_tool(
+            &spec,
+            &Requirement::default(),
+            Tool::Ffmpeg,
+            &mut |progress| phases.push(progress),
+        )
+        .unwrap();
+        assert!(outcome.is_none());
+        assert!(phases.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_tools_placed_beside_the_program() {
+        let beside = scratch("beside-tools");
+        for tool in Tool::ALL {
+            stub(&beside, &tool.executable(false));
+        }
+        let root = scratch("beside-root");
+        let spec = Spec::default()
+            .with_root(Some(root.clone()))
+            .with_beside(Some(beside.clone()))
+            .with_search_path(Some(std::ffi::OsString::new()));
+        let mut phases = Vec::new();
+        let (chain, installed) =
+            super::ensure_with(&spec, &Requirement::default(), &mut |progress| {
+                phases.push(progress)
+            })
+            .unwrap();
+        assert!(installed.is_empty());
+        assert_eq!(phases.len(), 1);
+        assert_eq!(chain.path(Tool::Ffmpeg).unwrap(), beside.join("ffmpeg"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_installing_a_tool_placed_beside_the_program() {
+        let beside = scratch("beside-single");
+        stub(&beside, "ffmpeg");
+        let root = scratch("beside-single-root");
+        let spec = Spec::default()
+            .with_root(Some(root.clone()))
+            .with_beside(Some(beside));
+        let mut phases = Vec::new();
+        let outcome =
+            super::install_tool(&spec, Tool::Ffmpeg, &mut |progress| phases.push(progress))
+                .unwrap();
+        assert!(outcome.is_none());
+        assert!(phases.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leaves_a_tool_placed_beside_the_program_alone() {
+        let beside = scratch("beside-refresh");
+        stub(&beside, "ffmpeg");
+        let root = scratch("beside-refresh-root");
+        let spec = Spec::default()
+            .with_root(Some(root.clone()))
+            .with_beside(Some(beside))
+            .with_search_path(Some(std::ffi::OsString::new()));
+        let mut phases = Vec::new();
+        let outcome = super::refresh_tool(
             &spec,
             &Requirement::default(),
             Tool::Ffmpeg,

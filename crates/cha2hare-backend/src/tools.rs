@@ -151,6 +151,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cha2hare-tools-{}", std::process::id()));
         let spec = Spec::default()
             .with_root(Some(dir))
+            .with_beside(None)
             .with_search_path(Some(std::ffi::OsString::new()));
         let requirement = Requirement::default();
         for tool in Tool::ALL {
@@ -199,6 +200,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cha2hare-all-{}", std::process::id()));
         let spec = Spec::default()
             .with_root(Some(dir))
+            .with_beside(None)
             .with_search_path(Some(std::ffi::OsString::new()));
         let mut seen = Vec::new();
         super::check_all_with(&spec, &Requirement::default(), |report| {

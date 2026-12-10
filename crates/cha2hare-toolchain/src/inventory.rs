@@ -111,6 +111,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cha2hare-status-{}", std::process::id()));
         let spec = Spec::default()
             .with_root(Some(dir))
+            .with_beside(None)
             .with_search_path(Some(std::ffi::OsString::new()));
         let chain = Toolchain::resolve(&spec).unwrap();
         let statuses = inspect(&chain, &Requirement::default().libass()).unwrap();

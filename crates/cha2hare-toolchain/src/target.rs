@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const TOOLS_DIR_ENV: &str = "CHA2HARE_TOOLS_DIR";
 
@@ -55,6 +55,13 @@ impl Target {
             return Some(PathBuf::from(dir));
         }
         dirs::data_local_dir().map(|base| base.join("cha2hare").join("tools"))
+    }
+
+    /// why: 便携用法把工具和程序放在同一个目录，查找要先从程序自己所在的地方开始。
+    pub fn exe_dir() -> Option<PathBuf> {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
     }
 }
 

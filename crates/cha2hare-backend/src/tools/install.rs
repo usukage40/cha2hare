@@ -112,12 +112,9 @@ impl InstallEvent {
 
 /// why: 单个工具装失败只记一次失败事件，不中断其余工具，收尾后由调用方重新检查定夺。
 pub fn install(tools: &[Tool], report: &mut impl FnMut(InstallEvent)) -> Result<()> {
-    let Spec { root, .. } = Spec::default();
-    let root = toolchain_install::layout::root_or_default(root).map_err(Error::Tool)?;
+    let spec = Spec::default();
     let mut run = |tool: Tool, progress: &mut dyn FnMut(Progress)| {
-        toolchain_install::install_tool(&root, tool, progress)
-            .map(Some)
-            .map_err(Error::Tool)
+        toolchain_install::install_tool(&spec, tool, progress).map_err(Error::Tool)
     };
     run_batch(tools, &mut run, report);
     Ok(())

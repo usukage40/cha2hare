@@ -18,6 +18,7 @@ pub struct Spec {
     pub overrides: BTreeMap<Tool, PathBuf>,
     pub policy: InstallPolicy,
     pub root: Option<PathBuf>,
+    pub beside: Option<PathBuf>,
     pub search_path: Option<std::ffi::OsString>,
 }
 
@@ -27,6 +28,7 @@ impl Default for Spec {
             overrides: BTreeMap::new(),
             policy: InstallPolicy::Never,
             root: Target::tools_root(None),
+            beside: Target::exe_dir(),
             search_path: None,
         }
     }
@@ -45,6 +47,11 @@ impl Spec {
 
     pub fn with_root(mut self, root: Option<PathBuf>) -> Self {
         self.root = root;
+        self
+    }
+
+    pub fn with_beside(mut self, beside: Option<PathBuf>) -> Self {
+        self.beside = beside;
         self
     }
 
@@ -148,7 +155,7 @@ impl Toolchain {
 impl Locator {
     /// why: `None`表示沿用进程PATH，只有显式给了搜索路径才覆盖，否则测试里置空会连带砍掉系统查找。
     pub fn from_spec(spec: &Spec) -> Self {
-        let locator = Self::new(spec.root.clone());
+        let locator = Self::new(spec.root.clone()).with_beside(spec.beside.clone());
         match spec.search_path.clone() {
             Some(path) => locator.with_search_path(Some(path)),
             None => locator,
@@ -159,6 +166,7 @@ impl Locator {
 #[cfg(test)]
 mod tests {
     use super::{InstallPolicy, Spec, Toolchain};
+    use crate::locate::Origin;
     use crate::tool::Tool;
     use crate::version::Version;
     use std::collections::BTreeMap;
@@ -170,11 +178,34 @@ mod tests {
             overrides: BTreeMap::new(),
             policy: InstallPolicy::Never,
             root: Some(dir),
+            beside: None,
             search_path: Some(std::ffi::OsString::new()),
         };
         let chain = Toolchain::resolve(&spec).unwrap();
         assert_eq!(chain.missing().len(), Tool::ALL.len());
         assert!(chain.require(Tool::Ffmpeg).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolves_a_tool_beside_the_program() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("cha2hare-chain-beside-{}", std::process::id()));
+        let beside = dir.join("beside");
+        std::fs::create_dir_all(&beside).unwrap();
+        let tool = beside.join("ffmpeg");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut permissions = std::fs::metadata(&tool).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&tool, permissions).unwrap();
+        let spec = Spec::default()
+            .with_root(Some(dir.join("managed")))
+            .with_beside(Some(beside))
+            .with_search_path(Some(std::ffi::OsString::new()));
+        let chain = Toolchain::resolve(&spec).unwrap();
+        assert_eq!(chain.path(Tool::Ffmpeg).unwrap(), tool);
+        assert_eq!(chain.get(Tool::Ffmpeg).unwrap().origin(), Origin::Beside);
     }
 
     #[test]
