@@ -1,0 +1,18 @@
+[package]
+name = "cha2hare-player"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "预览播放器：alhazen 引擎解码，帧交给 GPUI 合成"
+
+[dependencies]
+alhazen-core = { version = "0.7.3", default-features = false, features = ["native", "videotoolbox", "audio-output"] }
+image = { version = "0.25.1", default-features = false }
+gpui = { package = "gpui-ce", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-video = { version = "0.5.2", features = ["metal"] }
+
+[lints]
+workspace = true
