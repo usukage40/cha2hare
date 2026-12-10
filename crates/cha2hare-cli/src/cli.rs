@@ -1,7 +1,9 @@
 //! why: 用clap builder而非derive，derive宏会迫使主crate放宽lint。
 use cha2hare_backend::fetch::{self, Live, Pending, Request};
 use cha2hare_backend::tools as backend_tools;
-use cha2hare_backend::{Cache, Config, Error, Input, Job, Result, Source, Task, Timeline};
+use cha2hare_backend::{
+    Cache, Config, Error, FontFace, Input, Job, Result, Source, Task, Timeline,
+};
 use cha2hare_toolchain::ffmpeg::encode::{Alpha, EncodeOptions};
 use cha2hare_toolchain::ytdlp::Options;
 use cha2hare_toolchain::{InstallPolicy, Spec, Tool, Toolchain};
@@ -485,7 +487,7 @@ fn render_task(args: &ArgMatches) -> std::result::Result<Task, Failure> {
     let encode = render_encode(args, &source);
     let input = Input {
         chats,
-        font,
+        font: FontFace::new(font),
         source,
         emoji: optional_path(args, "emoji"),
         subtitle: optional_path(args, "subtitle"),

@@ -1,6 +1,8 @@
 //! why: 解码线程从不碰GPUI状态，实体只保存最新一帧与播放进度，界面按刷新率取用。
 
+use crate::danmaku::{Danmaku, Layer};
 use alhazen_core::{Player, PlayerEvent, PlayerState, VideoFrame};
+use cha2hare_backend::Preview;
 use gpui::{Context, RenderImage, Task};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,6 +35,7 @@ impl Frame {
 /// why: 对外只有打开、播放控制与取帧三件事，解码细节留在引擎里。
 pub struct VideoPlayer {
     player: Option<Player>,
+    danmaku: Option<Danmaku>,
     frame: Option<Frame>,
     retired: Vec<Arc<RenderImage>>,
     state: PlayerState,
@@ -49,6 +52,7 @@ impl Default for VideoPlayer {
     fn default() -> Self {
         Self {
             player: None,
+            danmaku: None,
             frame: None,
             retired: Vec::new(),
             state: PlayerState::Paused,
@@ -138,6 +142,37 @@ impl VideoPlayer {
         self.error.as_deref()
     }
 
+    pub fn video_size(&self) -> Option<(u32, u32)> {
+        self.player.as_ref().and_then(Player::video_size)
+    }
+
+    /// why: 弹幕随一次准备结果挂上，换文件时连同播放器一起丢弃。
+    pub fn attach(&mut self, preview: Preview, cx: &mut Context<Self>) {
+        self.danmaku = Some(Danmaku::new(preview));
+        cx.notify();
+    }
+
+    pub(crate) fn paintables(&mut self, width: u32, height: u32) -> Paintables {
+        self.set_display(width, height);
+        let frame = self.next_frame();
+        let t = self.position.as_secs_f64();
+        let overlay = self.danmaku.as_mut().map(|danmaku| Overlay {
+            width: danmaku.width(),
+            layers: danmaku.layers(t),
+        });
+        let retired_layers = self
+            .danmaku
+            .as_mut()
+            .map(Danmaku::take_retired)
+            .unwrap_or_default();
+        Paintables {
+            frame,
+            retired_frames: self.take_retired(),
+            overlay,
+            retired_layers,
+        }
+    }
+
     pub(crate) fn next_frame(&mut self) -> Option<Frame> {
         if let Some(player) = &self.player
             && let Some(video) = player.current_frame()
@@ -173,6 +208,7 @@ impl VideoPlayer {
 
     fn clear(&mut self) {
         self.player = None;
+        self.danmaku = None;
         self.frame = None;
         self.retired.clear();
         self.duration = None;
@@ -256,6 +292,19 @@ impl VideoPlayer {
             PlayerEvent::VariantChanged(_) => false,
         }
     }
+}
+
+// why: 一帧要同时交出画面与弹幕，元素只做一次update就能拿到本次绘制要用的全部素材。
+pub(crate) struct Paintables {
+    pub frame: Option<Frame>,
+    pub retired_frames: Vec<Arc<RenderImage>>,
+    pub overlay: Option<Overlay>,
+    pub retired_layers: Vec<Arc<RenderImage>>,
+}
+
+pub(crate) struct Overlay {
+    pub width: u32,
+    pub layers: Vec<Layer>,
 }
 
 fn to_frame(video: VideoFrame) -> Option<Frame> {

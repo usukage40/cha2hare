@@ -19,11 +19,19 @@ impl Geometry {
     /// why: 校验一次做完，比例非法与尺寸非法都在开跑前报出，不让ffmpeg先崩一句英文。
     pub fn resolve(config: &Config, width: u32, height: u32, fps: f64) -> Result<Self> {
         validate_fps(fps)?;
+        Ok(Self {
+            fps,
+            ..Self::preview(config, width, height)?
+        })
+    }
+
+    /// why: 预览不编码，帧率无从谈起，尺寸与比例之外的字段按同一套换算给出。
+    pub fn preview(config: &Config, width: u32, height: u32) -> Result<Self> {
         let metrics = config.metrics(width, height)?;
         Ok(Self {
             width,
             height,
-            fps,
+            fps: 0.0,
             lanes: metrics.lanes,
             font_px: (config.font_size_ratio * f64::from(height)) as f32,
             stroke_px: config.stroke_px(height),
@@ -84,6 +92,17 @@ mod tests {
         assert_eq!(g.width, 640);
         assert_eq!(g.height, 360);
         assert!((g.fps - 24.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn preview_geometry_matches_the_export_metrics_without_a_frame_rate() {
+        let preview = Geometry::preview(&Config::default(), 1280, 720).unwrap();
+        let export = geometry(1280, 720, 60.0);
+        assert_eq!(preview.fps, 0.0);
+        assert_eq!(preview.width, export.width);
+        assert_eq!(preview.lanes, export.lanes);
+        assert!((preview.font_px - export.font_px).abs() < f32::EPSILON);
+        assert!((preview.metrics.speed_px_s - export.metrics.speed_px_s).abs() < f32::EPSILON);
     }
 
     #[test]

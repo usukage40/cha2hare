@@ -15,7 +15,7 @@ pub fn fixture(name: &str) -> PathBuf {
 
 /// why: 测试统一用含CJK字形的字体，量到的宽度与画出的笔画才同源。
 pub fn face() -> Face {
-    Face::load(&fixture("ZCOOLXiaoWei.ttf"), 48.0, 4.0).expect("测试字体应当可用")
+    Face::load(&fixture("ZCOOLXiaoWei.ttf"), 0, 48.0, 4.0).expect("测试字体应当可用")
 }
 
 /// why: 1080p参考几何，测试直接断言这套像素值。

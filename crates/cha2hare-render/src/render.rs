@@ -19,6 +19,14 @@ pub struct Sprite {
     pub offset_x: i32,
 }
 
+/// why: 叠加层不写帧缓冲，只取精灵与原生像素坐标，绘制与定位因此共用同一份算法。
+pub struct Placement<'a> {
+    pub index: usize,
+    pub sprite: &'a Sprite,
+    pub left: f32,
+    pub top: f32,
+}
+
 /// why: 合成器只拿自己需要的几样几何量，不依赖布局结构，帧尺寸由每次draw传入的Frame决定。
 pub struct Renderer {
     speed_px_s: f32,
@@ -78,19 +86,54 @@ impl Renderer {
             .retain(|index, _| events.iter().any(|event| event.index == *index));
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, t: f64, active: &[&Event]) -> Result<()> {
-        let (width, height) = (frame.width() as usize, frame.height() as usize);
+    /// why: 位置只由时间与画面宽度推出，帧缓冲不再是定位的输入，叠加层可以只取精灵。
+    pub fn place(&mut self, t: f64, video_width: u32, active: &[&Event]) -> Vec<Placement<'_>> {
         self.activate(active);
+        let speed = self.speed_px_s;
+        let mut placed = Vec::with_capacity(active.len());
         for event in active {
             let Some(sprite) = self.sprites.get(&event.index) else {
                 continue;
             };
-            let left = x_at(event, t, width as u32, self.speed_px_s).round() as i64
-                + i64::from(sprite.offset_x);
-            let top = event.y.round() as i64;
-            match frame.format() {
-                Format::Rgb24 => blend(frame.pixels_mut(), width, height, sprite, left, top),
-                Format::Rgba32 => over(frame.pixels_mut(), width, height, sprite, left, top),
+            placed.push(Placement {
+                index: event.index,
+                left: x_at(event, t, video_width, speed).round() + sprite.offset_x as f32,
+                top: event.y.round(),
+                sprite,
+            });
+        }
+        placed
+    }
+
+    pub fn draw(&mut self, frame: &mut Frame, t: f64, active: &[&Event]) -> Result<()> {
+        let (width, height) = (frame.width() as usize, frame.height() as usize);
+        {
+            let placed = self.place(t, frame.width(), active);
+            for placement in &placed {
+                let left = placement.left.round() as i64;
+                let top = placement.top.round() as i64;
+                match frame.format() {
+                    Format::Rgb24 => {
+                        blend(
+                            frame.pixels_mut(),
+                            width,
+                            height,
+                            placement.sprite,
+                            left,
+                            top,
+                        );
+                    }
+                    Format::Rgba32 => {
+                        over(
+                            frame.pixels_mut(),
+                            width,
+                            height,
+                            placement.sprite,
+                            left,
+                            top,
+                        );
+                    }
+                }
             }
         }
         self.retain(active);

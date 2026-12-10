@@ -98,7 +98,7 @@ fn real_export_feeds_the_layout_without_dropping_everything() {
     let geometry =
         cha2hare_backend::geometry::Geometry::resolve(&config, 1920, 1080, 30.0).unwrap();
     let bytes = std::fs::read(fixture("ZCOOLXiaoWei.ttf")).unwrap();
-    let core_font = cha2hare_core::text::Font::from_bytes(&bytes, geometry.font_px).unwrap();
+    let core_font = cha2hare_core::text::Font::from_bytes(&bytes, 0, geometry.font_px).unwrap();
     let report = cha2hare_core::layout::build(&loaded.pack.messages, &geometry.metrics, &core_font);
     assert!(!report.events.is_empty());
     assert!(report.dropped.len() < report.events.len());

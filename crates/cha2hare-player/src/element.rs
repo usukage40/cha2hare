@@ -2,9 +2,9 @@
 
 use crate::player::{Frame, VideoPlayer};
 use gpui::{
-    App, Bounds, Corners, DevicePixels, Element, ElementId, Entity, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Refineable, Style,
-    StyleRefinement, Styled, Window, size,
+    App, Bounds, ContentMask, Corners, DevicePixels, Edges, Element, ElementId, Entity,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Refineable,
+    Style, StyleRefinement, Styled, Window, point, px, size,
 };
 
 /// why: 画面按比例铺满容器，多出来的边留黑，不拉伸。
@@ -92,11 +92,10 @@ impl Element for VideoView {
         let scale = window.scale_factor();
         let width = (f32::from(bounds.size.width) * scale).round().max(1.0) as u32;
         let height = (f32::from(bounds.size.height) * scale).round().max(1.0) as u32;
-        let (frame, retired) = self.player.update(cx, |player, _| {
-            player.set_display(width, height);
-            (player.next_frame(), player.take_retired())
-        });
-        if let Some(frame) = frame {
+        let paintables = self
+            .player
+            .update(cx, |player, _| player.paintables(width, height));
+        if let Some(frame) = paintables.frame {
             let (width, height) = frame.size();
             let image_bounds = self.object_fit.get_bounds(
                 bounds,
@@ -119,8 +118,46 @@ impl Element for VideoView {
                     );
                 }
             }
+            if let Some(overlay) = &paintables.overlay {
+                let factor = f32::from(image_bounds.size.width) / overlay.width as f32;
+                let mask = ContentMask {
+                    bounds: image_bounds,
+                    fade_out: Edges {
+                        top: px(0.0),
+                        right: px(0.0),
+                        bottom: px(0.0),
+                        left: px(0.0),
+                    },
+                };
+                window.with_content_mask(Some(mask), |window| {
+                    for layer in &overlay.layers {
+                        let rect = Bounds {
+                            origin: point(
+                                image_bounds.origin.x + px(layer.left * factor),
+                                image_bounds.origin.y + px(layer.top * factor),
+                            ),
+                            size: size(
+                                px(layer.width as f32 * factor),
+                                px(layer.height as f32 * factor),
+                            ),
+                        };
+                        let _ = window.paint_image(
+                            rect,
+                            rect,
+                            Corners::default(),
+                            0.0,
+                            layer.image.clone(),
+                            0,
+                            false,
+                        );
+                    }
+                });
+            }
         }
-        for image in retired {
+        for image in paintables.retired_frames {
+            let _ = window.drop_image(image);
+        }
+        for image in paintables.retired_layers {
             let _ = window.drop_image(image);
         }
     }

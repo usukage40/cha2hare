@@ -15,6 +15,7 @@ gpui = { package = "gpui-ce", git = "https://github.com/gpui-ce/gpui-ce", rev = 
 gpui_elements = { package = "gpui_ce_elements", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
 gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
 cha2hare-backend = { path = "../cha2hare-backend", features = ["install"] }
+cha2hare-player = { path = "../cha2hare-player" }
 
 [lints]
 workspace = true

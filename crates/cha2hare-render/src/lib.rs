@@ -17,7 +17,7 @@ pub mod text;
 pub use error::{Error, Result};
 pub use frame::{Format, Frame};
 pub use icon::IconSet;
-pub use render::{Renderer, blend, over, visible_at, x_at};
+pub use render::{Placement, Renderer, blend, over, visible_at, x_at};
 pub use text::{Face, Glyph, GlyphCache};
 
 #[cfg(test)]

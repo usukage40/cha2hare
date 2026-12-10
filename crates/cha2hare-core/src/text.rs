@@ -2,9 +2,10 @@
 use crate::error::{Error, Result};
 use ttf_parser::{Face, GlyphId};
 
-/// why: 只持有字节与字号，解析出的Face按需重建，避免把字形轮廓预加载进内存。
+/// why: 只持有字节、集合序号与字号，解析出的Face按需重建，避免把字形轮廓预加载进内存。
 pub struct Font {
     data: Vec<u8>,
+    index: u32,
     px: f32,
     ascent: f32,
     descent: f32,
@@ -22,14 +23,15 @@ impl std::fmt::Debug for Font {
 }
 
 impl Font {
-    /// why: 解析只认字节，读文件与路径提示留给调用方，core才能保持无IO。
-    pub fn from_bytes(bytes: &[u8], px: f32) -> Result<Self> {
-        let face = Face::parse(bytes, 0).map_err(|reason| Error::Font {
+    /// why: 解析只认字节与集合序号，读文件与路径提示留给调用方，core才能保持无IO。
+    pub fn from_bytes(bytes: &[u8], index: u32, px: f32) -> Result<Self> {
+        let face = Face::parse(bytes, index).map_err(|reason| Error::Font {
             reason: reason.to_string(),
         })?;
         let scale = px / f32::from(face.units_per_em());
         Ok(Self {
             data: bytes.to_vec(),
+            index,
             px,
             ascent: f32::from(face.ascender()) * scale,
             descent: f32::from(face.descender()) * scale,
@@ -77,7 +79,7 @@ impl Font {
         reason = "构造时同一份字节已解析成功，此处重解析不会失败"
     )]
     fn face(&self) -> Face<'_> {
-        Face::parse(&self.data, 0).expect("构造时已校验的字体字节")
+        Face::parse(&self.data, self.index).expect("构造时已校验的字体字节")
     }
 }
 
@@ -150,7 +152,7 @@ mod tests {
 
     #[test]
     fn rejects_unparsable_font_bytes() {
-        let err = Font::from_bytes(b"not a font", 48.0).unwrap_err();
+        let err = Font::from_bytes(b"not a font", 0, 48.0).unwrap_err();
         assert!(format!("{err}").contains("无法解析"));
     }
 }

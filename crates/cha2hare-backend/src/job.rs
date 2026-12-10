@@ -2,22 +2,19 @@ use crate::cache::{Cache, Fetcher, Http};
 use crate::config::Config;
 use crate::control::Control;
 use crate::error::{Error, Result};
+use crate::fonts::FontFace;
 use crate::geometry::Geometry;
 use crate::prepare::Prepared;
+use crate::preview;
 use crate::progress::{Pace, Progress};
-use crate::source::{self, catalog::Catalog};
+use crate::source;
 use crate::subtitle::SegmentSubtitle;
 use crate::timeline::Timeline;
-use cha2hare_core::layout::build;
-use cha2hare_core::text::Font;
-use cha2hare_core::{ChatPack, LayoutReport};
 use cha2hare_render::Frame;
-use cha2hare_render::icon::IconSet;
-use cha2hare_render::text::Face;
 use cha2hare_toolchain::ffmpeg::decode::DecodeRequest;
 use cha2hare_toolchain::ffmpeg::encode::EncodeOptions;
 use cha2hare_toolchain::{
-    Capability, FramesIn, FramesOut, MediaInfo, Requirement, Tool, Toolchain,
+    Capability, FramesIn, FramesOut, MediaInfo, Requirement, Spec, Tool, Toolchain,
 };
 use std::path::{Path, PathBuf};
 
@@ -62,6 +59,31 @@ pub enum Task {
     },
 }
 
+impl Task {
+    /// why: 前端只给输入与成品路径，编码参数走缺省值，调用处不必接触工具链的选项类型。
+    pub fn video(input: Input, output: PathBuf) -> Self {
+        Self::Video {
+            input,
+            output,
+            range: None,
+            encode: EncodeOptions::default(),
+        }
+    }
+}
+
+/// why: 前端自带叫停开关，工具链在这里按缺省规则解析，界面不必直接依赖toolchain。
+pub fn run(
+    task: Task,
+    cache: Cache,
+    control: Control,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Outcome> {
+    let tools = Toolchain::resolve(&Spec::default())?;
+    let mut job = Job::new(task, tools, cache);
+    job.control = control;
+    job.run(progress)
+}
+
 /// why: 有没有原视频决定帧从哪来，把两者并成一个来源，下游只需按变体取帧。
 #[derive(Debug, Clone)]
 pub enum Source {
@@ -82,7 +104,7 @@ impl Source {
 #[derive(Debug, Clone)]
 pub struct Input {
     pub chats: PathBuf,
-    pub font: PathBuf,
+    pub font: FontFace,
     pub source: Source,
     pub emoji: Option<PathBuf>,
     pub subtitle: Option<PathBuf>,
@@ -215,6 +237,8 @@ impl Job {
                 break;
             }
             if self.control.is_cancelled() {
+                drop(encoder);
+                let _ = std::fs::remove_file(output);
                 return Err(Error::cancelled());
             }
             let t = start + index as f64 * geometry.frame_seconds();
@@ -301,15 +325,23 @@ impl Job {
         let loaded = source::load(&input.chats)?;
         let messages = loaded.pack.messages.len();
         (progress)(Progress::Layout { events: messages });
-        let report = layout(&loaded.pack, &input.font, &geometry)?;
-        let icons = self.load_icons(input, &loaded.icons, &report, geometry.metrics.icon_px)?;
-        let face = Face::load(&input.font, geometry.font_px, geometry.stroke_px)?;
+        let sources = preview::Sources {
+            chats: &input.chats,
+            font: &input.font,
+            emoji: input.emoji.as_deref(),
+            config: &input.config,
+        };
+        let policy = preview::Policy::Required {
+            cache: &self.cache,
+            fetch: self.fetch.as_ref(),
+        };
+        let preview = preview::prepare(&loaded, &sources, &geometry, policy)?;
         Ok(Prepared {
             info,
-            geometry,
-            report,
-            face,
-            icons,
+            geometry: preview.geometry,
+            report: preview.report,
+            face: preview.face,
+            icons: preview.icons,
             transparent,
         })
     }
@@ -374,45 +406,6 @@ impl Job {
         };
         SegmentSubtitle::prepare(source, window.0, window.1).map(Some)
     }
-
-    // why: 清单登记过的id先查本地，直播回放带来的id再从缓存取，取不到就报错，不留下缺图成片。
-    fn load_icons(
-        &self,
-        input: &Input,
-        icons: &std::collections::BTreeMap<String, String>,
-        report: &LayoutReport,
-        side: f32,
-    ) -> Result<IconSet> {
-        let catalog = match emoji_manifest(input).as_deref() {
-            Some(manifest) => Some(Catalog::load(manifest)?),
-            None => None,
-        };
-        let mut entries: Vec<(String, PathBuf)> = Vec::new();
-        for id in IconSet::wanted(&report.events) {
-            if let Some(path) = catalog.as_ref().and_then(|catalog| catalog.resolve(&id)) {
-                entries.push((id, path));
-                continue;
-            }
-            if let Some(url) = icons.get(&id) {
-                let path = self.cache.require(&id, url, self.fetch.as_ref())?;
-                entries.push((id, path));
-            }
-        }
-        Ok(IconSet::load(&entries, side.round().max(1.0) as u32)?)
-    }
-}
-
-// why: 抓取阶段把清单与图标落在danmaku.jsonl同目录，缺省直接取它，用户不必每次再指一遍。
-fn emoji_manifest(input: &Input) -> Option<PathBuf> {
-    if input.emoji.is_some() {
-        return input.emoji.clone();
-    }
-    let sibling = input
-        .chats
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("emoji.json");
-    sibling.is_file().then_some(sibling)
 }
 
 // why: 有原视频时帧来自rgb24解码管道，不透明底可直接叠加；无视频时整帧透明，需带alpha的缓冲。
@@ -423,12 +416,6 @@ fn blank(prepared: &Prepared) -> Frame {
     } else {
         Frame::new(geometry.width, geometry.height)
     }
-}
-
-fn layout(pack: &ChatPack, font: &Path, geometry: &Geometry) -> Result<LayoutReport> {
-    let bytes = std::fs::read(font).map_err(|err| Error::io(font, err))?;
-    let core_font = Font::from_bytes(&bytes, geometry.font_px)?;
-    Ok(build(&pack.messages, &geometry.metrics, &core_font))
 }
 
 fn segment(range: Option<(f64, f64)>, duration: f64) -> Result<(f64, f64)> {

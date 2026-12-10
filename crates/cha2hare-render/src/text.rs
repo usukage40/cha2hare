@@ -81,12 +81,13 @@ impl std::fmt::Debug for Face {
 }
 
 impl Face {
-    /// why: 读文件与路径提示留给调用方，光栅器只收字节，测试与内存字体共用同一条构造路径。
-    pub fn from_bytes(bytes: &[u8], px: f32, stroke: f32) -> Result<Self> {
+    /// why: 读文件与路径提示留给调用方，光栅器只收字节与集合序号，测试与内存字体共用同一条构造路径。
+    pub fn from_bytes(bytes: &[u8], index: u32, px: f32, stroke: f32) -> Result<Self> {
         if !px.is_finite() || px <= 0.0 {
             return Err(Error::Internal(format!("字号 {px} 必须是正数")));
         }
         let settings = fontdue::FontSettings {
+            collection_index: index,
             scale: px,
             ..fontdue::FontSettings::default()
         };
@@ -118,9 +119,9 @@ impl Face {
         (line.ascent + line.descent) / 2.0
     }
 
-    pub fn load(path: &std::path::Path, px: f32, stroke: f32) -> Result<Self> {
+    pub fn load(path: &std::path::Path, index: u32, px: f32, stroke: f32) -> Result<Self> {
         let bytes = std::fs::read(path).map_err(|err| Error::io(path, err))?;
-        Self::from_bytes(&bytes, px, stroke)
+        Self::from_bytes(&bytes, index, px, stroke)
     }
 
     fn rasterize(&self, ch: char) -> Glyph {
@@ -252,6 +253,13 @@ mod tests {
         let cache = GlyphCache::default();
         assert!(cache.is_empty());
         drop(face);
+    }
+
+    #[test]
+    fn refuses_a_face_index_the_font_file_does_not_have() {
+        let bytes = std::fs::read(crate::test_support::fixture("ZCOOLXiaoWei.ttf"))
+            .expect("测试字体应当可读");
+        assert!(super::Face::from_bytes(&bytes, 1, 48.0, 4.0).is_err());
     }
 
     #[test]

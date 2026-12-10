@@ -29,7 +29,7 @@ fn pack() -> ChatPack {
 
 fn font() -> Font {
     let bytes = std::fs::read(fixture("ZCOOLXiaoWei.ttf")).unwrap();
-    Font::from_bytes(&bytes, 48.0).unwrap()
+    Font::from_bytes(&bytes, 0, 48.0).unwrap()
 }
 
 fn metrics() -> Metrics {

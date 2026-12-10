@@ -18,7 +18,8 @@ cargo test --workspace
 - `cha2hare-render`：纯合成。把布局结果画进帧缓冲，负责字形与图标。不做解码编码，不拼外部命令行，不做任务编排。
 - `cha2hare-toolchain`：外部可执行文件的定位、探测、安装与调用。不依赖 core 与 render，不知道弹幕是什么。
 - `cha2hare-backend`：统一后端，所有前端唯一的入口。源适配、比例到像素的几何换算、任务编排、进度与取消都在这里。
-- `cha2hare-cli` 与 `cha2hare-gui`：前端。只消费 backend，各自负责参数解析或绘制，不直接调用更下层。
+- `cha2hare-player`：预览播放。引擎在后台解码，帧交给 GPUI 合成；`forbid(unsafe_code)` 的 gui 把像素缓冲的桥接放在这里。
+- `cha2hare-cli` 与 `cha2hare-gui`：前端。只消费 backend（gui 另消费 player），各自负责参数解析或绘制，不直接调用更下层。
 - `tools/comment_lint`：注释规范检查器，不属于产品。
 
 ## 设计原则

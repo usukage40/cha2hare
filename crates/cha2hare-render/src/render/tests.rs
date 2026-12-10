@@ -55,6 +55,59 @@ fn visible_at_excludes_the_end_instant() {
 }
 
 #[test]
+fn placement_carries_the_event_index_and_pixel_position() {
+    let mut renderer = crate::test_support::renderer();
+    let event = text_event(7, 0.0, 2.0, 2, "弹");
+    let placed = renderer.place(0.5, 1000, &[&event]);
+    assert_eq!(placed.len(), 1);
+    let placement = &placed[0];
+    assert_eq!(placement.index, 7);
+    assert_eq!(placement.top, event.y.round());
+    let expected = x_at(&event, 0.5, 1000, 260.0).round() + placement.sprite.offset_x as f32;
+    assert_eq!(placement.left, expected);
+}
+
+#[test]
+fn placement_reports_a_blank_sprite_when_the_icon_is_missing() {
+    let mut renderer = Renderer::new(face(), IconSet::default(), &metrics());
+    let event = emoji_event(0, 0.0, 2.0, 0, "missing");
+    let placed = renderer.place(0.5, 1000, &[&event]);
+    assert_eq!(placed.len(), 1);
+    assert!(placed[0].sprite.pixels.iter().all(|&value| value == 0));
+}
+
+#[test]
+fn scaling_frame_width_and_speed_scales_every_position() {
+    let event = text_event(0, 1.0, 3.0, 0, "弹");
+    let native = x_at(&event, 1.5, 1000, 100.0);
+    let scaled = x_at(&event, 1.5, 2000, 200.0);
+    assert!((scaled - native * 2.0).abs() < 0.01);
+}
+
+#[test]
+fn drawing_blends_exactly_where_placement_points() {
+    let mut renderer = crate::test_support::renderer();
+    let event = text_event(0, 0.0, 2.0, 0, "弹幕");
+    let mut expected = Frame::new(320, 180);
+    {
+        let placed = renderer.place(0.5, 320, &[&event]);
+        for placement in &placed {
+            blend(
+                expected.pixels_mut(),
+                320,
+                180,
+                placement.sprite,
+                placement.left.round() as i64,
+                placement.top.round() as i64,
+            );
+        }
+    }
+    let mut frame = Frame::new(320, 180);
+    renderer.draw(&mut frame, 0.5, &[&event]).unwrap();
+    assert_eq!(frame.pixels(), expected.pixels());
+}
+
+#[test]
 fn activating_a_event_rasterizes_its_glyphs_lazily() {
     let mut renderer = crate::test_support::renderer();
     assert_eq!(renderer.cached_glyphs(), 0);

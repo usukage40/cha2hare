@@ -155,6 +155,7 @@ dependencies = [
  "re_mp4",
  "rtrb",
  "rubato",
+ "rusty_aac",
  "thiserror 2.0.21",
  "url",
  "vp9-mt",
@@ -966,6 +967,7 @@ dependencies = [
  "cha2hare-render",
  "cha2hare-toolchain",
  "dirs",
+ "fontdb",
  "serde",
  "serde_json",
  "ureq",
@@ -1005,6 +1007,9 @@ name = "cha2hare-player"
 version = "0.1.0"
 dependencies = [
  "alhazen-core",
+ "cha2hare-backend",
+ "cha2hare-core",
+ "cha2hare-render",
  "core-foundation",
  "core-video",
  "gpui-ce",
@@ -5618,6 +5623,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "rusty_aac"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e04c29725b2f5c77bdd84f4f2ef65e902714d1b15ffe8afc8e02c3cecb2b680"
 
 [[package]]
 name = "ryu"
