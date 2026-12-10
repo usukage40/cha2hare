@@ -9,7 +9,7 @@ description = "预览播放器：alhazen 引擎解码，帧交给 GPUI 合成"
 cha2hare-backend = { path = "../cha2hare-backend" }
 cha2hare-core = { path = "../cha2hare-core" }
 cha2hare-render = { path = "../cha2hare-render" }
-alhazen-core = { version = "0.7.3", default-features = false, features = ["native", "native-aac", "videotoolbox", "audio-output"] }
+alhazen-core = { version = "0.7.3", default-features = false, features = ["native", "native-aac", "native-mp3", "videotoolbox", "audio-output"] }
 image = { version = "0.25.1", default-features = false }
 gpui = { package = "gpui-ce", git = "https://github.com/gpui-ce/gpui-ce", rev = "b4c6e1186c8e849c162528ec11b4a5b28442da9b" }
 

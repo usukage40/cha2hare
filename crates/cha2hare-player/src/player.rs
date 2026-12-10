@@ -42,6 +42,7 @@ pub struct VideoPlayer {
     duration: Option<Duration>,
     position: Duration,
     error: Option<String>,
+    warning: Option<String>,
     opening: Option<Receiver<alhazen_core::Result<Player>>>,
     task: Option<Task<()>>,
     pts: Option<Duration>,
@@ -59,6 +60,7 @@ impl Default for VideoPlayer {
             duration: None,
             position: Duration::ZERO,
             error: None,
+            warning: None,
             opening: None,
             task: None,
             pts: None,
@@ -142,6 +144,11 @@ impl VideoPlayer {
         self.error.as_deref()
     }
 
+    /// why: 播放中失去声音这类非致命原因，供界面在红灯行说明。
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
     pub fn video_size(&self) -> Option<(u32, u32)> {
         self.player.as_ref().and_then(Player::video_size)
     }
@@ -214,6 +221,7 @@ impl VideoPlayer {
         self.duration = None;
         self.position = Duration::ZERO;
         self.error = None;
+        self.warning = None;
         self.opening = None;
         self.task = None;
         self.pts = None;
@@ -288,10 +296,19 @@ impl VideoPlayer {
             }
             PlayerEvent::Ended => true,
             PlayerEvent::FrameReady => true,
+            PlayerEvent::Warning(message) if is_audio_warning(&message) => {
+                self.warning = Some(message);
+                true
+            }
             PlayerEvent::Warning(_) => false,
             PlayerEvent::VariantChanged(_) => false,
         }
     }
+}
+
+// why: 引擎的warning没有分类，音频失效的三类消息只能按文案前缀认出来。
+fn is_audio_warning(message: &str) -> bool {
+    message.starts_with("audio ") || message.starts_with("no audio output")
 }
 
 // why: 一帧要同时交出画面与弹幕，元素只做一次update就能拿到本次绘制要用的全部素材。
@@ -337,4 +354,25 @@ fn image_from_yuv(frame: &alhazen_core::decode::YuvFrame) -> Option<Arc<RenderIm
 fn image_from_bgra(width: u32, height: u32, bgra: &[u8]) -> Option<Arc<RenderImage>> {
     let buffer = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, bgra.to_vec())?;
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_warning_becomes_the_visible_reason() {
+        let mut player = VideoPlayer::default();
+        let message = "audio track 2 not played: unsupported codec Aac (tried backends: none)";
+        assert!(player.apply(PlayerEvent::Warning(String::from(message))));
+        assert_eq!(player.warning(), Some(message));
+    }
+
+    #[test]
+    fn other_warnings_stay_out_of_the_interface() {
+        let mut player = VideoPlayer::default();
+        let message = "videotoolbox H264 cannot decode; switching to native";
+        assert!(!player.apply(PlayerEvent::Warning(String::from(message))));
+        assert!(player.warning().is_none());
+    }
 }

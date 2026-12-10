@@ -1093,14 +1093,14 @@ impl Cha2HareApp {
         let Some(player) = &self.player else {
             return div().into_any_element();
         };
-        let (playing, position, progress, duration, error) = {
+        let (playing, position, progress, duration, problem) = {
             let player = player.read(cx);
             (
                 player.is_playing(),
                 player.position(),
                 player.progress(),
                 player.duration(),
-                player.error().map(str::to_owned),
+                player.error().or(player.warning()).map(str::to_owned),
             )
         };
         let fraction = self.scrub.as_ref().map_or(progress, |scrub| scrub.fraction);
@@ -1116,13 +1116,14 @@ impl Cha2HareApp {
             .bg(colors.container)
             .border_t_1()
             .border_color(colors.border);
-        if let Some(error) = error {
+        if let Some(problem) = problem {
             bar = bar.child(
                 div()
-                    .flex_shrink_0()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(rgb(FAILED))
-                    .child(error),
+                    .child(problem),
             );
         }
         if let Some(error) = &self.preview_error {
