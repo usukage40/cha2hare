@@ -6,7 +6,7 @@ use cha2hare_backend::{
 };
 use cha2hare_toolchain::ffmpeg::encode::{Alpha, EncodeOptions};
 use cha2hare_toolchain::ytdlp::Options;
-use cha2hare_toolchain::{InstallPolicy, Spec, Tool, Toolchain};
+use cha2hare_toolchain::{InstallPolicy, Spec, Target, Tool, Toolchain};
 use clap::{Arg, ArgMatches, Command};
 use std::path::{Path, PathBuf};
 
@@ -677,11 +677,18 @@ fn spec(args: &ArgMatches) -> Spec {
     }
     if let Some(path) = optional_path(args, "ffmpeg") {
         spec = spec.with_override(Tool::Ffmpeg, &path);
-        if let Some(sibling) = path.parent().map(|dir| dir.join("ffprobe")) {
+        if let Some(sibling) = ffprobe_beside(&path, Target::host().windows()) {
             spec = spec.with_override(Tool::Ffprobe, sibling);
         }
     }
     spec
+}
+
+// why: 同目录的ffprobe要按本平台拼名，Windows上漏掉`.exe`会被当成不存在的文件。
+fn ffprobe_beside(ffmpeg: &Path, windows: bool) -> Option<PathBuf> {
+    ffmpeg
+        .parent()
+        .map(|dir| dir.join(Tool::Ffprobe.executable(windows)))
 }
 
 // why: 登录态与运行时对探测和下载都生效，只在一处解析，避免两趟用上不同参数。
@@ -714,8 +721,8 @@ fn optional_path(args: &ArgMatches, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Failure, command, config, guided, options, parse_size, render_encode, render_source,
-        require_output, spec,
+        Failure, command, config, ffprobe_beside, guided, options, parse_size, render_encode,
+        render_source, require_output, spec,
     };
     use cha2hare_backend::Error;
     use cha2hare_toolchain::ffmpeg::encode::Alpha;
@@ -835,6 +842,18 @@ mod tests {
         assert_eq!(
             spec(chat).overrides.get(&Tool::YtDlp),
             Some(&PathBuf::from("/opt/bin/yt-dlp"))
+        );
+    }
+
+    #[test]
+    fn derives_ffprobe_next_to_an_explicit_ffmpeg() {
+        assert_eq!(
+            ffprobe_beside(Path::new("/opt/bin/ffmpeg"), false),
+            Some(PathBuf::from("/opt/bin/ffprobe"))
+        );
+        assert_eq!(
+            ffprobe_beside(Path::new("/opt/bin/ffmpeg"), true),
+            Some(PathBuf::from("/opt/bin/ffprobe.exe"))
         );
     }
 
