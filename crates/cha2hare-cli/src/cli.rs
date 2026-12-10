@@ -30,7 +30,7 @@ fn chat_command() -> Command {
                 .required(true)
                 .help("直播回放地址"),
         )
-        .arg(path_arg("output").help("输出的danmaku.jsonl路径"))
+        .arg(optional_arg("output").help("输出的danmaku.jsonl路径，--check时可省略"))
         .arg(
             optional_arg("dir")
                 .long("dir")
@@ -102,7 +102,7 @@ fn render_command() -> Command {
         )
         .arg(path_arg("font").help("字体文件"))
         .arg(optional_arg("emoji").help("表情清单，缺省取danmaku.jsonl同目录的emoji.json"))
-        .arg(optional_arg("subtitle").help("字幕文件，只在有视频时可用"))
+        .arg(optional_arg("subtitle").help("只支持ASS格式的字幕文件，且只在有视频时可用"))
         .arg(
             Arg::new("alpha")
                 .long("alpha")
@@ -351,6 +351,8 @@ fn run_chat(args: &ArgMatches) -> std::result::Result<(), Failure> {
         .map(String::as_str)
         .unwrap_or_default();
     let output = path(args, "output");
+    let check = args.get_flag("check");
+    require_output(check, &output)?;
     let dir = args
         .get_one::<PathBuf>("dir")
         .cloned()
@@ -369,7 +371,7 @@ fn run_chat(args: &ArgMatches) -> std::result::Result<(), Failure> {
     let pending = fetch::inspect(&tools, url, &options)
         .map_err(|error| guided(error, url, cookies.as_deref(), browser.as_deref()))?;
     report_pending(&pending);
-    if args.get_flag("check") {
+    if check {
         return Ok(());
     }
     if !matches!(pending.live, Live::WasLive) {
@@ -691,6 +693,16 @@ fn options(args: &ArgMatches) -> Options {
     }
 }
 
+// why: 只有--check不落盘，下载路径必须在联网前拿到，否则会在解析完元数据后才白跑一趟。
+fn require_output(check: bool, output: &Path) -> Result<()> {
+    if check || !output.as_os_str().is_empty() {
+        return Ok(());
+    }
+    Err(Error::Usage(String::from(
+        "下载聊天回放需要 --output 指定danmaku.jsonl的保存路径",
+    )))
+}
+
 fn path(args: &ArgMatches, name: &str) -> PathBuf {
     args.get_one::<PathBuf>(name).cloned().unwrap_or_default()
 }
@@ -702,7 +714,8 @@ fn optional_path(args: &ArgMatches, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Failure, command, config, guided, options, parse_size, render_encode, render_source, spec,
+        Failure, command, config, guided, options, parse_size, render_encode, render_source,
+        require_output, spec,
     };
     use cha2hare_backend::Error;
     use cha2hare_toolchain::ffmpeg::encode::Alpha;
@@ -732,11 +745,34 @@ mod tests {
     }
 
     #[test]
-    fn requires_the_live_url_and_an_output_path() {
+    fn requires_the_live_url() {
         let err = chat()
             .try_get_matches_from(["cha2hare", "chat"])
             .unwrap_err();
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn check_does_not_need_an_output_path() {
+        let matches = chat()
+            .try_get_matches_from([
+                "cha2hare",
+                "chat",
+                "https://example.invalid/live",
+                "--check",
+            ])
+            .unwrap();
+        let (_, chat) = matches.subcommand().unwrap();
+        assert!(chat.get_flag("check"));
+        assert!(chat.get_one::<PathBuf>("output").is_none());
+        assert!(require_output(true, Path::new("")).is_ok());
+    }
+
+    #[test]
+    fn downloading_needs_an_output_path() {
+        let error = require_output(false, Path::new("")).expect_err("应当拒绝空路径");
+        assert_eq!(error.code(), 2);
+        assert!(require_output(false, Path::new("danmaku.jsonl")).is_ok());
     }
 
     #[test]
