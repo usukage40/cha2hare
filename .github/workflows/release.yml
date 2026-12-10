@@ -1,0 +1,172 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux
+            rustflags: ""
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows
+            # 静态链接 MSVC 运行库，解压即用，不要求用户装 VC++ Redistributable。
+            rustflags: "-C target-feature=+crt-static"
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos
+            rustflags: ""
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: 安装 Linux 构建依赖
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config nasm \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-randr0-dev libxcb-xinput-dev \
+            libegl1-mesa-dev libgles2-mesa-dev \
+            libglib2.0-dev libfontconfig-dev \
+            libasound2-dev
+
+      - name: 安装 NASM
+        if: matrix.platform == 'windows'
+        run: choco install nasm -y --no-progress
+
+      - name: 构建 CLI 与 GUI
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cargo build --release --locked \
+            --target "${{ matrix.target }}" \
+            -p cha2hare-cli -p cha2hare-gui
+
+      - name: 打包
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/cha2hare-cli/Cargo.toml | head -n1)
+          fi
+          bin="target/${TARGET}/release"
+          name="cha2hare-${version}-${TARGET}"
+          stage="dist/${name}"
+
+          rm -rf "$stage"
+          mkdir -p "$stage"
+
+          case "$PLATFORM" in
+            linux)
+              install -m 755 "$bin/cha2hare" "$bin/cha2hare-gui" "$stage/"
+              tar -C dist -czf "dist/${name}.tar.gz" "$name"
+              ;;
+            windows)
+              cp "$bin/cha2hare.exe" "$bin/cha2hare-gui.exe" "$stage/"
+              (cd dist && 7z a -tzip "${name}.zip" "$name" >/dev/null)
+              ;;
+            macos)
+              app="$stage/Cha2Hare.app"
+              plist_version="${version%%-*}"
+              mkdir -p "$app/Contents/MacOS"
+              cp "$bin/cha2hare-gui" "$app/Contents/MacOS/"
+              cp "$bin/cha2hare" "$stage/"
+              cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+            <key>CFBundleExecutable</key><string>cha2hare-gui</string>
+            <key>CFBundleIdentifier</key><string>dev.cha2hare.app</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>cha2hare</string>
+            <key>CFBundleDisplayName</key><string>cha2hare</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${plist_version}</string>
+            <key>CFBundleVersion</key><string>${plist_version}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+              codesign --force --sign - "$app"
+              ditto -c -k --norsrc --noextattr --keepParent "dist/${name}" "dist/${name}.zip"
+              ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: 发布 GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
